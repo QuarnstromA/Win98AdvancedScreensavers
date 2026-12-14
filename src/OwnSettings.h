@@ -1,6 +1,6 @@
 /* Gives one running copy of an old screensaver its own settings, so several can start at the same moment with
  * different looks and nobody's saved settings are touched.
- * "Pipes on every screen.scr" and the others pass them in the SAVER_SETTINGS environment variable, one per line:
+ * "Windows 98 Advanced.scr" passes them in the SAVER_SETTINGS environment variable, one per line:
  *     name=number   or   name="text"
  * The program's calls that read settings (registry or .ini) are answered from that list. Names that are not in it,
  * and everything else, go to Windows as usual. The including file declares u, W, P and S. */

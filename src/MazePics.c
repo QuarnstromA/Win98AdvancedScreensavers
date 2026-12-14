@@ -3,7 +3,7 @@
  *     the rat                 -> rat_00.raw, rat_01.raw ...  (creatures)
  *     the floating OpenGL sign-> txt_00.raw ...              (lines of text)
  *     the special wall picture-> pic_00.raw ...              (photos, one per wall)
- * The .raw files are made by "Maze on every screen.scr" in the folder named by the MAZE_ART
+ * The .raw files are made by "Windows 98 Advanced.scr" in the folder named by the MAZE_ART
  * environment variable: six 32-bit integers (width, height, shape, used width, used height, blocky) then RGBA rows,
  * bottom row first. The picture fills the used part, from the bottom left corner; the rest is empty.
  * Width and height must be powers of two; shape is the real width / height x 1000.

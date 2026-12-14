@@ -429,7 +429,7 @@ static partial class Program
         // Pipes and Maze: deliberately not DPI-aware, so Windows stretches our window and
         // theirs together and each monitor is filled. FlowerBox is the opposite (see below).
         string me = Path.GetFileNameWithoutExtension(Application.ExecutablePath).ToLowerInvariant();
-        bool random = !me.Contains("maze") && !me.Contains("flower") && !me.Contains("pipes"); // "Windows 98 Advanced", which Windows may start as WINDOW~1.SCR
+        bool random = !me.Contains("maze") && !me.Contains("flower") && !me.Contains("pipes"); // the usual case. A copy with one of those in its file name shows only that one
         Options.Load();
         SceneSeconds = Math.Max(1, Options.SceneMinutes) * 60;
         string[] kinds = { random ? "" : me.Contains("maze") ? "maze" : me.Contains("flower") ? "flower" : "pipes" };

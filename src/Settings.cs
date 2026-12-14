@@ -222,9 +222,9 @@ static partial class Program
         static readonly string[] screenKinds = { null, "pipes", "maze", "flower", "black" };
         void ScreensTab(Control p)
         {
-            var g = Group(p, "\"Windows 98 Advanced\" picks from", 8, 46);
+            var g = Group(p, "Screensavers to pick from", 8, 46);
             Check(g, "Pipes", "UsePipes", 12, 18, 90); Check(g, "Maze", "UseMaze", 112, 18, 90); Check(g, "FlowerBox", "UseFlower", 212, 18, 100);
-            g = Group(p, "\"Windows 98 Advanced\": which screensaver goes where", 60, 148);
+            g = Group(p, "Which screensaver goes where", 60, 148);
             Either(g, "Completely random: each screen picks its own", "One random pick, shown on all screens", "SameSaver", 18);
             var list = new Panel { Bounds = new Rectangle(10, 62, 400, 80), AutoScroll = true }; g.Controls.Add(list);
             IntPtr before = SetThreadDpiAwarenessContext(new IntPtr(-4)); var screens = Screen.AllScreens; var sizes = new List<Rectangle>(); foreach (var s in screens) sizes.Add(RealBounds(s)); SetThreadDpiAwarenessContext(before);
@@ -327,7 +327,7 @@ static partial class Program
                 if (v == "" || Directory.Exists(v) || File.Exists(v)) continue;
                 return Wrong(4, x.Key + ": this doesn't exist:\n\n" + v, x.Value);
             }
-            if (!Options.UsePipes && !Options.UseMaze && !Options.UseFlower) return Wrong(0, "Tick at least one screensaver for Random to pick from.", null);
+            if (!Options.UsePipes && !Options.UseMaze && !Options.UseFlower) return Wrong(0, "Tick at least one screensaver to pick from.", null);
             if (Options.PipeJoints == 0) return Wrong(1, "Tick at least one kind of joint.", null);
             if (Options.FlowerShapes == 0) return Wrong(3, "Tick at least one shape.", null);
             if (Options.FlowerColors == 0) return Wrong(3, "Tick at least one kind of coloring.", null);
