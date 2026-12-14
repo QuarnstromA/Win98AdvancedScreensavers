@@ -14,7 +14,7 @@ cd "$work"
 # The addresses in PipePics.c are only right for this exact sspipes.scr
 echo "664b4b1da036eb36b13a3bce2fd572e37127223cbf6796adde12cbfb3af0d893 *p.exe" | sha256sum -c --quiet
 gcc -m32 -O2 -Wall -Wno-unused -ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -fno-ident -c m.c -o m.o
-printf 'LIBRARY kernel32.dll\nEXPORTS\nGetEnvironmentVariableW@12\nVirtualProtect@16\nMultiByteToWideChar@24\nWideCharToMultiByte@32\nGetModuleHandleA@4\n' > i.def
+printf 'LIBRARY kernel32.dll\nEXPORTS\nGetEnvironmentVariableW@12\nVirtualProtect@16\nMultiByteToWideChar@24\nWideCharToMultiByte@32\nGetModuleHandleA@4\nCreateFileW@28\nReadFile@20\nCloseHandle@4\nGetFileSize@8\nVirtualAlloc@16\nVirtualFree@12\nGetTickCount@0\n' > i.def
 dlltool -m i386 --as-flags=--32 -k -d i.def -l libk.a
 printf 'LIBRARY PIPX.dll\nEXPORTS\nDirect3DCreate8=d3d8.Direct3DCreate8\n' > e.def
 ld -m i386pe --shared --enable-stdcall-fixup -s -e _DllMain@12 -o PIPX.dll m.o e.def libk.a

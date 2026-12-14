@@ -5,6 +5,9 @@
  * at the two places where a pipe sets its texture: when it starts and each time it grows.
  * The pictures are listed in the PIPES_TEXTURES environment variable, separated by "|", already shuffled
  * by "Pipes on every screen.scr". New pipes take them in order, and each is loaded when first needed.
+ * A moving picture is listed as "still picture*moving file" (made by PipeMotion.cs). Pipes paints every piece
+ * of pipe once and leaves it on the screen, so the pieces with a moving picture are remembered here and painted
+ * over themselves whenever that picture changes.
  * Without that list, or with solid pipes, Pipes looks the way it always did.
  * Built by build-pipepics.sh.
  */
@@ -15,6 +18,13 @@ typedef void *P;
 
 u S GetEnvironmentVariableW(const W *, W *, u);
 int S VirtualProtect(P, u, u, u *);
+P S CreateFileW(const W *, u, u, P, u, u, P);
+int S ReadFile(P, void *, u, u *, P);
+int S CloseHandle(P);
+u S GetFileSize(P, u *);
+P S VirtualAlloc(P, u, u, u);
+int S VirtualFree(P, u, u);
+u S GetTickCount(void);
 #include "OwnSettings.h"
 
 /* The loader already inside Pipes, called the way Pipes itself calls it */
@@ -27,10 +37,10 @@ typedef int (S *SetTexture)(P dev, u stage, P tex);
 #define MAXPIC 64
 #define MAXPIPE 16
 static W list[16384];
-static const W *file[MAXPIC];
+static const W *file[MAXPIC], *moving[MAXPIC];
 static P tex[MAXPIC], device;
 static int nFiles = -1, turn;
-static struct { P pipe; int pic; } owner[MAXPIPE];
+static struct { P pipe; int pic, moves; } owner[MAXPIPE];
 static int nextOwner;
 
 static void readList(void)
@@ -43,7 +53,7 @@ static void readList(void)
         list[i] = 0;
         if (i > start && nFiles < MAXPIC) file[nFiles++] = list + start;
         start = i + 1;
-    }
+    } else if (list[i] == '*' && nFiles < MAXPIC) { list[i] = 0; moving[nFiles] = list + i + 1; }
 }
 
 /* All pictures are brought to the size of the one Pipes loaded, because its pipe shapes are made for that size. */
@@ -51,6 +61,127 @@ static P picture(int i, const u *state)
 {
     if (!tex[i] && file[i] && LOAD(device, file[i], state[3], state[4], ~0u, 0, 0x15, 1, 0x70004, 0x70004, 0, 0, 0, &tex[i]) < 0) { tex[i] = 0; file[i] = 0; }
     return tex[i];
+}
+
+/* ---- moving pictures ----
+ * The file: kind (1 = shifting colors, 2 = frames), width, height, frames; then for kind 1 a list of 256 colors
+ * and one byte per dot, for kind 2 the time in ms at which each frame ends and the frames, four bytes per dot. */
+typedef struct { const int *data; P tex; int shown; } Motion;
+static Motion motion[MAXPIC];
+#define COLOR_MS 33 /* time between color steps; 256 steps go round once */
+#define REPAINT_MS 30
+
+typedef struct { float world[16]; u material[17]; P vertices; u stride, type, start, count; Motion *m; } Piece;
+#define MAXPIECE 6000
+static Piece piece[MAXPIECE];
+static int nPieces;
+static Motion *now; /* of the pipe being painted, or 0 */
+static float world[16];
+static u material[17], stride;
+static P vertices;
+
+typedef int (S *F1)(P); typedef int (S *F2)(P, u); typedef int (S *F3)(P, u, const void *); typedef int (S *F4)(P, u, u, u);
+typedef int (S *FClear)(P, u, P, u, u, float, u); typedef int (S *FPresent)(P, P, P, P, P); typedef int (S *FStream)(P, u, P, u);
+static FClear realClear; static FPresent realPresent; static F3 realTransform; static F2 realMaterial; static FStream realStream; static F4 realDraw;
+
+static void copy(void *to, const void *from, int words) { u *a = to; const u *b = from; while (words--) *a++ = *b++; }
+
+/* Puts the frame that belongs to this moment into the texture. Returns whether anything changed. */
+static int advance(Motion *m, u time)
+{
+    const int *d = m->data; int n = d[3], w = d[1], h = d[2], f = 0, x, y;
+    struct { int pitch; unsigned char *bits; } r;
+    if (d[0] == 1) f = time / COLOR_MS % n;
+    else { time %= d[4 + n - 1]; while (f < n - 1 && (int)time >= d[4 + f]) f++; }
+    if (f == m->shown) return 0;
+    if ((*(int (S ***)(P, u, void *, P, u))m->tex)[16](m->tex, 0, &r, 0, 0) < 0) return 0;
+    for (y = 0; y < h; y++) {
+        u *to = (u *)(r.bits + y * r.pitch);
+        if (d[0] == 1) { const unsigned char *from = (const unsigned char *)(d + 4 + 256) + y * w; for (x = 0; x < w; x++) to[x] = d[4 + ((from[x] + f) & 255)]; }
+        else copy(to, d + 4 + n + (f * h + y) * w, w);
+    }
+    (*(F2 **)m->tex)[17](m->tex, 0);
+    m->shown = f;
+    return 1;
+}
+
+/* The moving version of a picture, or 0. GIFs are still being prepared the first time they are used; then the
+ * pipe keeps the still picture, and later pipes move. */
+static Motion *movingPicture(int i)
+{
+    Motion *m = &motion[i]; P f, mem; u size, got = 0, need; int *d, ok = 0;
+    if (m->data) return m->tex ? m : 0;
+    if (!moving[i]) return 0;
+    f = CreateFileW(moving[i], 0x80000000u, 1, 0, 3, 0x80, 0);
+    if (f == (P)-1) return 0;
+    size = GetFileSize(f, 0);
+    if (size > 16 && size < 0x2000000u && (mem = VirtualAlloc(0, size, 0x3000, 4)) != 0) {
+        d = mem;
+        if (ReadFile(f, mem, size, &got, 0) && got == size && d[1] > 0 && d[1] <= 1024 && d[2] > 0 && d[2] <= 1024 && d[3] > 0 && d[3] <= 256) {
+            need = d[0] == 1 ? 16 + 1024 + d[1] * d[2] : d[0] == 2 ? 16 + d[3] * 4 + (u)d[3] * d[1] * d[2] * 4 : 0;
+            ok = need == size && (d[0] == 1 || d[4 + d[3] - 1] > 0)
+                && (*(int (S ***)(P, u, u, u, u, u, u, P *))device)[20](device, d[1], d[2], 1, 0, 0x15, 1, &m->tex) >= 0;
+        }
+        if (ok) { m->data = d; m->shown = -1; advance(m, GetTickCount()); } else { VirtualFree(mem, 0, 0x8000); m->tex = 0; }
+    }
+    CloseHandle(f);
+    if (!ok) moving[i] = 0; /* not usable: do not try again */
+    return ok ? m : 0;
+}
+
+static int S myClear(P d, u n, P rects, u flags, u color, float z, u stencil) { nPieces = 0; return realClear(d, n, rects, flags, color, z, stencil); }
+static int S myTransform(P d, u which, const void *m) { if (which == 0x100) copy(world, m, 16); return realTransform(d, which, m); }
+static int S myMaterial(P d, const void *m) { copy(material, m, 17); return realMaterial(d, (u)m); }
+static int S myStream(P d, u n, P v, u size) { if (n == 0) { vertices = v; stride = size; } return realStream(d, n, v, size); }
+
+static int fading; /* at the end of a scene Pipes paints dark dots over everything: leave it alone then */
+static int S myDraw(P d, u type, u start, u count)
+{
+    if (type != 4) fading = 1;
+    else {
+        if (fading) { fading = 0; nPieces = 0; }
+        if (now && nPieces < MAXPIECE) {
+            Piece *p = &piece[nPieces++];
+            copy(p->world, world, 16); copy(p->material, material, 17);
+            p->vertices = vertices; p->stride = stride; p->type = type; p->start = start; p->count = count; p->m = now;
+        }
+    }
+    return realDraw(d, type, start, count);
+}
+static int S myPresent(P d, P a, P b, P c, P e)
+{
+    static u last; u time = GetTickCount(); int i, changed[MAXPIC], any = 0;
+    if (nPieces && !fading && time - last >= REPAINT_MS) {
+        last = time;
+        for (i = 0; i < MAXPIC; i++) any |= changed[i] = motion[i].tex && advance(&motion[i], time);
+        if (any && (*(F1 **)d)[34](d) >= 0) {
+            SetTexture set = (*(SetTexture **)d)[61]; const u *had = 0; Motion *m = 0; P v = 0; int k;
+            for (i = 0; i < nPieces; i++) {
+                Piece *p = &piece[i];
+                if (!changed[p->m - motion]) continue;
+                if (p->m != m) { m = p->m; set(d, 0, m->tex); }
+                for (k = 0; had && k < 17 && had[k] == p->material[k]; k++) ;
+                if (!had || k < 17) { realMaterial(d, (u)p->material); had = p->material; }
+                if (p->vertices != v) { v = p->vertices; realStream(d, 0, v, p->stride); }
+                realTransform(d, 0x100, p->world);
+                realDraw(d, p->type, p->start, p->count);
+            }
+            (*(F1 **)d)[35](d);
+        }
+    }
+    return realPresent(d, a, b, c, e);
+}
+/* Pipes has one device, so its table of functions can be changed in place. */
+static void stepIn(P dev)
+{
+    P *t = *(P **)dev; u old; int i; static int done;
+    for (i = 0; i < nFiles && !moving[i]; i++) ;
+    if (done || i == nFiles || !VirtualProtect(t, 97 * 4, 0x40, &old)) return;
+    done = 1;
+#define STEP(n, real, mine) *(P *)&real = t[n]; t[n] = mine
+    STEP(15, realPresent, myPresent); STEP(36, realClear, myClear); STEP(37, realTransform, myTransform);
+    STEP(42, realMaterial, myMaterial); STEP(70, realDraw, myDraw); STEP(83, realStream, myStream);
+    VirtualProtect(t, 97 * 4, old, &old);
 }
 
 int S choose(P pipe, int isNew, P dev, u stage, P original) __attribute__((used));
@@ -62,17 +193,20 @@ int S choose(P pipe, int isNew, P dev, u stage, P original)
     int i, k;
     if (nFiles < 0) readList();
     if (!original || nFiles == 0) return set(dev, stage, original); /* solid pipes */
-    if (dev != device) { for (i = 0; i < MAXPIC; i++) tex[i] = 0; device = dev; }
+    if (dev != device) { for (i = 0; i < MAXPIC; i++) { tex[i] = 0; motion[i].tex = 0; } nPieces = 0; device = dev; stepIn(dev); }
+    now = 0;
     for (k = 0; k < MAXPIPE; k++) if (owner[k].pipe == pipe) break;
     if (k == MAXPIPE) { k = nextOwner++ % MAXPIPE; owner[k].pipe = pipe; isNew = 1; }
     if (isNew) {
+        owner[k].moves = 0;
         owner[k].pic = -1; /* stays so if no picture can be read: keep Pipes' own */
         for (i = 0; i < nFiles; i++) {
             int pic = turn++ % nFiles;
-            if (picture(pic, state)) { owner[k].pic = pic; break; }
+            if (picture(pic, state)) { owner[k].pic = pic; owner[k].moves = movingPicture(pic) != 0; break; }
         }
     }
-    if (owner[k].pic >= 0 && picture(owner[k].pic, state)) use = tex[owner[k].pic];
+    if (owner[k].pic >= 0 && owner[k].moves && motion[owner[k].pic].tex) { now = &motion[owner[k].pic]; use = now->tex; }
+    else if (owner[k].pic >= 0 && picture(owner[k].pic, state)) use = tex[owner[k].pic];
     return set(dev, stage, use);
 }
 /* Both places have the pipe in esi. Slip it and "is it new" in front of the three values already there. */

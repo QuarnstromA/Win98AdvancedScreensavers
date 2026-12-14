@@ -18,6 +18,9 @@ The classic 3D Pipes, 3D Maze and FlowerBox on every monitor at once, plus "Rand
 | `installer` | The setup program |
 | `build` | Made by `build.ps1`; not kept in git |
 
+Moving GIFs play on pipes, and 256-color .bmp files whose names start with "Psychedelic" shift their colors there.
+In the maze, GIFs stay still.
+
 These pictures go into the installer. An installed copy uses the ones in
 `C:\Program Files\windows98AdvancedScreensavers`, unless the Folders tab in Settings says otherwise.
 

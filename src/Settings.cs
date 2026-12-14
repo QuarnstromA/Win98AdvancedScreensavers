@@ -20,7 +20,7 @@ static partial class Program
         public static int SceneMinutes = 5;
         // Pipes. Ticked choices are bits, first choice = 1. "Sometimes" choices: 0 never, 1 sometimes, 2 always.
         public static int PipeJoints = 15, PipeTextured = 50, PipeMulti = 1, PipeSpeedMin = 10, PipeSpeedMax = 18;
-        public static bool PipeOwnTexture = true;
+        public static bool PipeOwnTexture = true, PipeAnimate = true;
         // Maze. Speeds are percentages of the original's.
         public static int MazeWalk = 52, MazePace = 75, Creatures = 1;
         public static int CreatureKind = 0, TextKind = 0, PhotoKind = 0; // 0 = your own, 1 = Maze's own, 2 = none (text only)
@@ -236,11 +236,12 @@ static partial class Program
         void PipesTab(Control p)
         {
             var g = Group(p, "Joints to pick from", 8, 46); Ticks(g, Joints, "PipeJoints", 12, 18, 96);
-            g = Group(p, "Textures", 60, 118);
+            g = Group(p, "Textures", 60, 140);
             Slide(g, "Scenes with textures", "PipeTextured", 0, 100, 18);
             Either(g, "One texture for all pipes in a scene", "Every pipe gets its own texture", "PipeOwnTexture", 48);
             Say(g, "The pictures come from the pipe folder on the Folders tab.", 12, 94, 396);
-            g = Group(p, "Drawing", 184, 78);
+            Check(g, "Animate moving GIFs and the psychedelic textures", "PipeAnimate", 12, 114, 390);
+            g = Group(p, "Drawing", 206, 78);
             Choice(g, "Several pipes at once", Often, "PipeMulti", 12, 18, 130, 110);
             Range(g, "Speed between", "PipeSpeedMin", "PipeSpeedMax", 1, 20, 48, "(1 slowest, 20 fastest)");
         }

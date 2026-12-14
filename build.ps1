@@ -10,7 +10,7 @@ $null = New-Item -ItemType Directory -Force $out, "$root\installer"
 $forms = '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll'
 
 foreach ($n in 'FlowerBox','Pipes','Maze','Random') {
-    & $csc /nologo /target:winexe /platform:x64 /optimize "/out:$out\$n on every screen.scr" $forms "$src\EveryScreen.cs" "$src\MazeArt.cs" "$src\Settings.cs"
+    & $csc /nologo /target:winexe /platform:x64 /optimize "/out:$out\$n on every screen.scr" $forms "$src\EveryScreen.cs" "$src\MazeArt.cs" "$src\Settings.cs" "$src\PipeMotion.cs"
     if ($LASTEXITCODE) { throw "compile failed: $n" }
 }
 if ($Quick) { return }

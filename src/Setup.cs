@@ -20,11 +20,11 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Windows 98 Advanced Screensavers Setup")]
 [assembly: AssemblyProduct("Windows 98 Advanced Screensavers")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 static class Setup
 {
-    const string Product = "Windows 98 Advanced Screensavers", FolderName = "windows98AdvancedScreensavers", Version = "1.1";
+    const string Product = "Windows 98 Advanced Screensavers", FolderName = "windows98AdvancedScreensavers", Version = "1.2";
 #if UNINSTALL
     const bool Removing = true;
 #else
@@ -97,7 +97,8 @@ static class Setup
                 string name = e.FullName.Replace('/', '\\'); int cut = name.IndexOf('\\');
                 string part = name.Substring(0, cut), rest = name.Substring(cut + 1);
                 string to = Path.Combine(part == "System32" ? sys : part == "Program" ? program : root, rest);
-                if (part == "Pictures" && File.Exists(to)) continue; // never replace a picture or text that is already there
+                string was;
+                if (part == "Pictures" && File.Exists(to) && !(mine.TryGetValue(rest, out was) && was == Hash(to))) continue; // only replace what this setup put there and nobody changed since
                 Directory.CreateDirectory(Path.GetDirectoryName(to));
                 MakeRoom(to);
                 e.ExtractToFile(to);

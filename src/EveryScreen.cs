@@ -205,7 +205,7 @@ static partial class Program
         for (int i = 0; i < 40; i++) { l.Shape = OneOf(Options.PipeJoints, 4) + (Chance(Options.PipeTextured) ? 4 : 0); if (!avoid.Contains(l.Shape)) break; }
         bool textured = l.Shape >= 4;
         var files = textured ? ShufflePictures(Options.PipeOwnTexture ? PicturesPerScene : 1) : new List<string>();
-        string file = files.Count > 0 ? files[0] : null; // none usable: Pipes' own picture
+        string file = files.Count > 0 ? files[0].Split('*')[0] : null; // none usable: Pipes' own picture
         l.Textures = string.Join("|", files.ToArray());
         v["Joint Type"] = l.Shape % 4;
         v["MultiPipes"] = Maybe(Options.PipeMulti, 60) ? 1 : 0;
@@ -240,7 +240,7 @@ static partial class Program
         while (all.Count > 0 && ready.Count < most)
         {
             int i = rnd.Next(all.Count);
-            try { ready.Add(MakeUsable(all[i])); } catch { } // damaged or not really a picture: skip it
+            try { string still = MakeUsable(all[i]), moves = Options.PipeAnimate ? Moving(all[i]) : null; ready.Add(moves == null ? still : still + "*" + moves); } catch { } // damaged or not really a picture: skip it
             all.RemoveAt(i);
         }
         return ready;
@@ -521,6 +521,7 @@ static partial class Program
                 bool done = start.Elapsed.TotalSeconds >= testSeconds;
                 if (!done && start.Elapsed.TotalSeconds < (shot + 1) * SceneSeconds) return;
                 shot++;
+                if (done) { timer.Stop(); Application.ExitThread(); } // even if the picture fails, as it does while the PC is locked
                 IntPtr oldContext = SetThreadDpiAwarenessContext(new IntPtr(-4)); // measure in real pixels
                 for (int i = 0; i < covers.Count; i++)
                 {
@@ -534,7 +535,6 @@ static partial class Program
                     }
                 }
                 SetThreadDpiAwarenessContext(oldContext);
-                if (done) { timer.Stop(); Application.ExitThread(); }
                 return;
             }
             if (start.ElapsedMilliseconds < 700) return; // ignore the click on Preview that started us
