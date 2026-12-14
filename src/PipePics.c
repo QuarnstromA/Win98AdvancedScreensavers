@@ -25,6 +25,7 @@ u S GetFileSize(P, u *);
 P S VirtualAlloc(P, u, u, u);
 int S VirtualFree(P, u, u);
 u S GetTickCount(void);
+P S GetProcAddress(P, const char *);
 #include "OwnSettings.h"
 
 /* The loader already inside Pipes, called the way Pipes itself calls it */
@@ -271,10 +272,40 @@ typedef int (__attribute__((fastcall)) *Step)(unsigned char *app);
 #define APP_WORDS 13 /* from app + 0x27ec */
 #define MAXPOINT 968
 static const u perPoint[3] = { 0x105cca0, 0x10654c0, 0x1068220 }; /* three numbers for each point: now, facing, original */
-static struct { int config[CONFIG_WORDS]; u points[POINTS_WORDS], at[3][MAXPOINT * 3]; float app[APP_WORDS]; int placed; } box[MAXBOX];
+static struct { int config[CONFIG_WORDS]; u points[POINTS_WORDS], at[3][MAXPOINT * 3]; float app[APP_WORDS]; int placed; float from[2], to[2]; } box[MAXBOX];
 static int nBoxes, config0[CONFIG_WORDS]; static Step realReady, realMove, realDrawBox;
 static u dice;
 static float chance(void) { dice = dice * 1664525 + 1013904223; return (float)(dice >> 8) / 16777216.0f; } /* 0 to 1 */
+
+/* FlowerBox moves a square around that has room for the shape at its biggest, and turns back when that square
+ * touches the edge of the screen. Most of the time the shape is far smaller, so it seemed to bounce off nothing.
+ * Here the part of the square that the shape really fills is worked out from what is drawn: from and to, 0 to 1,
+ * across and down. That part is what bounces. */
+static float eye[16];
+static int S boxTransform(P d, u which, const void *m)
+{
+    if (which == 2) copy(eye, m, 16);
+    if (which == 0x100) copy(world, m, 16);
+    return realTransform(d, which, m);
+}
+static void outline(int i, int n)
+{
+    const float *p = (const float *)perPoint[0]; float m[16]; int r, c, k;
+    for (r = 0; r < 4; r++) for (c = 0; c < 4; c++) { m[r * 4 + c] = 0; for (k = 0; k < 4; k++) m[r * 4 + c] += world[r * 4 + k] * eye[k * 4 + c]; }
+    for (k = 0; k < 2; k++) { box[i].from[k] = 1; box[i].to[k] = 0; }
+    for (; n-- > 0; p += 3) {
+        float away = p[0] * m[2] + p[1] * m[6] + p[2] * m[10] + m[14]; if (away < 0) away = -away; /* it is always in front */
+        if (away < 2) away = 2; /* closer is cut off */
+        for (k = 0; k < 2; k++) {
+            float at = 0.5f + (p[0] * m[k] + p[1] * m[4 + k] + p[2] * m[8 + k] + m[12 + k]) / (0.8f * away); /* as FlowerBox's projection does */
+            if (at < 0) at = 0;
+            if (at > 1) at = 1;
+            if (at < box[i].from[k]) box[i].from[k] = at;
+            if (at > box[i].to[k]) box[i].to[k] = at;
+        }
+    }
+    for (k = 0; k < 2; k++) if (box[i].from[k] >= box[i].to[k]) { box[i].from[k] = 0; box[i].to[k] = 1; }
+}
 
 static int __attribute__((fastcall)) boxReady(unsigned char *app)
 {
@@ -282,6 +313,10 @@ static int __attribute__((fastcall)) boxReady(unsigned char *app)
     float *state = (float *)(app + 0x27ec); int i, k, j, n; const W *t; u len; W w[12];
     static int known;
     if (!*(P *)(app + 0x2358)) return 0; /* no device yet */
+    { /* listen in on where FlowerBox puts things */
+        P *d = *(P **)*(P *)(app + 0x2358); u old;
+        if (d[37] != (P)boxTransform && VirtualProtect(d + 37, 4, 0x40, &old)) { *(P *)&realTransform = d[37]; d[37] = boxTransform; VirtualProtect(d + 37, 4, old, &old); }
+    }
     if (!known) { known = 1; dice = GetTickCount() * 2654435761u; copy(config0, (P)CONFIG, CONFIG_WORDS); }
     for (i = 0; i < nBoxes; i++) {
         copy((P)CONFIG, config0, CONFIG_WORDS);
@@ -316,7 +351,18 @@ static int __attribute__((fastcall)) boxDraw(unsigned char *app)
         shape = *(const unsigned char **)(state + 12);
         n = *(const int *)(shape + 0x78); if (n < 0 || n > MAXPOINT) continue;
         for (k = 0; k < 3; k++) copy((P)perPoint[k], box[i].at[k], n * 3);
-        realMove(app);
+        if (box[i].placed) {
+            float speed[2], passed = *(const float *)(app + 0x26e0); /* seconds */
+            for (k = 0; k < 2; k++) {
+                float first = screen[k] - box[i].from[k] * state[2 + k], last = screen[2 + k] - box[i].to[k] * state[2 + k];
+                float v = state[4 + k];
+                state[k] += v * passed * 20;
+                if (state[k] < first) { state[k] = first; if (v < 0) v = -v; }
+                else if (state[k] > last) { state[k] = last; if (v > 0) v = -v; }
+                speed[k] = v; state[4 + k] = 0; /* so FlowerBox itself leaves the place alone */
+            }
+            realMove(app); state[4] = speed[0]; state[5] = speed[1];
+        } else realMove(app);
         if (!box[i].placed) { /* it starts in the middle: give each its own place, direction, turn and color */
             box[i].placed = 1;
             for (k = 0; k < 2; k++) {
@@ -330,7 +376,7 @@ static int __attribute__((fastcall)) boxDraw(unsigned char *app)
         }
         (*(int (S ***)(P, u, u))dev)[50](dev, 22, ((int *)CONFIG)[9] == 0x408 ? 1 : 2); /* show the insides or not */
         *(unsigned char *)0x1005542 = i ? 2 : 3; /* only the first one clears the picture; the others just go in front */
-        realDrawBox(app);
+        realDrawBox(app); outline(i, n);
         copy(box[i].app, state, APP_WORDS);
     }
     return 0;
@@ -339,12 +385,18 @@ static void moreBoxes(void)
 {
     static const W name[] = { 'B','o','x','e','s',0 }; unsigned char *save = (unsigned char *)0x100449e; u old; const W *t; u len;
     if (STEPS[0] != (Step)0x1004e91 || STEPS[1] != (Step)0x1004b88 || STEPS[2] != (Step)0x10054d8) return; /* not FlowerBox */
+    { /* Work in real pixels. Otherwise, on a monitor with display scaling, Windows gives FlowerBox a smaller size and
+       * its window covers only part of the screen: shapes turned back well before the right and bottom edges. */
+        P user = GetModuleHandleA("user32.dll");
+        int (S *real)(P) = user ? GetProcAddress(user, "SetProcessDpiAwarenessContext") : 0;
+        if (real) real((P)-4);
+    }
     if (*(u *)save != 0x100415ff || *(unsigned short *)0x1005541 != 0x036a || !own[0]) return;
     if (!VirtualProtect((P)0x1004000, 0x2000, 0x40, &old)) return; /* stays so: boxDraw changes one number in there */
     /* FlowerBox saves its settings every time it starts. These are not the user's: skip that.
      * (Instead of opening the registry key, take away the nine values and go on as if that failed.) */
     save[0] = 0x83; save[1] = 0xc4; save[2] = 0x24; save[3] = save[4] = save[5] = 0x90;
-    if (lookUp(name, &nBoxes, &t, &len) != 1 || nBoxes < 2 || nBoxes > MAXBOX) return;
+    if (lookUp(name, &nBoxes, &t, &len) != 1 || nBoxes < 1 || nBoxes > MAXBOX) return;
     if (!VirtualProtect((P)STEPS, 12, 0x40, &old)) return;
     realReady = STEPS[0]; realMove = STEPS[1]; realDrawBox = STEPS[2];
     STEPS[0] = boxReady; STEPS[1] = boxMove; STEPS[2] = boxDraw;
