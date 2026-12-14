@@ -17,7 +17,7 @@ if ($missing) { $missing | ForEach-Object { "missing: $_  (from $($needs[$_]))" 
 $null = New-Item -ItemType Directory -Force $out, "$root\installer"
 $forms = '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll'
 
-& $csc /nologo /target:winexe /platform:x64 /optimize "/out:$out\Windows 98 Advanced.scr" $forms "$src\EveryScreen.cs" "$src\MazeArt.cs" "$src\Settings.cs" "$src\PipeMotion.cs"
+& $csc /nologo /target:winexe /platform:x64 /optimize "/out:$out\Win98 Advanced.scr" $forms "$src\EveryScreen.cs" "$src\MazeArt.cs" "$src\Settings.cs" "$src\PipeMotion.cs"
 if ($LASTEXITCODE) { throw 'compile failed' }
 if ($Quick) { return }
 
@@ -33,7 +33,7 @@ $common = @('/nologo','/nowarn:0429','/target:winexe','/platform:x64','/optimize
 & $csc $common /define:UNINSTALL "/out:$work\Uninstall.exe" "$src\Setup.cs"; if ($LASTEXITCODE) { throw 'uninstaller failed to compile' }
 $zip = [IO.Compression.ZipFile]::Open("$work\payload.zip", 'Create')
 function Add-File($from, $as) { $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $from, $as, 'Optimal') }
-Add-File "$out\Windows 98 Advanced.scr" "System32/Windows 98 Advanced.scr"
+Add-File "$out\Win98 Advanced.scr" "System32/Win98 Advanced.scr"
 foreach ($n in 'EveryScreenMaze.exe','MAZEPICS.dll','EveryScreenPipes.exe','PIPX.dll','EveryScreenFlowerBox.exe') { Add-File "$out\$n" "Program/$n" }
 Add-File "$work\Uninstall.exe" 'Program/Uninstall.exe'
 $count = 0

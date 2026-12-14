@@ -4,7 +4,7 @@
  * its d3d8.dll import renamed; FlowerBox the same way) loads this instead; it passes the one d3d8 call straight on, and steps in
  * at the two places where a pipe sets its texture: when it starts and each time it grows.
  * The pictures are listed in the PIPES_TEXTURES environment variable, separated by "|", already shuffled
- * by "Windows 98 Advanced.scr". New pipes take them in order, and each is loaded when first needed.
+ * by "Win98 Advanced.scr". New pipes take them in order, and each is loaded when first needed.
  * A moving picture is listed as "still picture*moving file" (made by PipeMotion.cs). Pipes paints every piece
  * of pipe once and leaves it on the screen, so the pieces with a moving picture are remembered here and painted
  * over themselves whenever that picture changes.

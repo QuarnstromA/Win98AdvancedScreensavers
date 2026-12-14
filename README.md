@@ -3,7 +3,7 @@
 The classic 3D Pipes, 3D Maze and FlowerBox on every monitor at once, in one screensaver.
 
 **To install:** run `installer\Windows 98 Advanced Screensavers Setup.exe` (64-bit Windows). Then pick
-"Windows 98 Advanced" in Windows' Screen Saver Settings. Its **Settings** button opens all the options.
+"Win98 Advanced" in Windows' Screen Saver Settings. Its **Settings** button opens all the options.
 
 ## Folders
 

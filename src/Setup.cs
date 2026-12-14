@@ -1,7 +1,7 @@
-// Setup and uninstall program for the "Windows 98 Advanced" screensaver. Built by build.ps1.
+// Setup and uninstall program for the "Win98 Advanced" screensaver. Built by build.ps1.
 // The window runs as the normal user. Only the file work runs with administrator rights, in a second copy
 // started with /install or /uninstall. "/root <folder>" after that does it inside a test folder instead.
-//   System32                                         the four .scr files, where Windows looks for screensavers
+//   System32                                         Win98 Advanced.scr, where Windows looks for screensavers
 //   Program Files\Win98AdvancedScreensavers              pictures and floating text (anyone on the PC can change these)
 //   Program Files\Win98AdvancedScreensavers\Program      the old programs, their helpers, Uninstall.exe
 using System;
@@ -20,18 +20,18 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Windows 98 Advanced Screensavers Setup")]
 [assembly: AssemblyProduct("Windows 98 Advanced Screensavers")]
-[assembly: AssemblyVersion("1.11.0.0")]
+[assembly: AssemblyVersion("1.12.0.0")]
 
 static class Setup
 {
-    const string Product = "Windows 98 Advanced Screensavers", FolderName = "Win98AdvancedScreensavers", FolderBefore = "windows98AdvancedScreensavers", Version = "1.11";
+    const string Product = "Windows 98 Advanced Screensavers", FolderName = "Win98AdvancedScreensavers", FolderBefore = "windows98AdvancedScreensavers", Version = "1.12";
 #if UNINSTALL
     const bool Removing = true;
 #else
     const bool Removing = false;
 #endif
-    const string Saver = "Windows 98 Advanced.scr";
-    static readonly string[] OldSavers = { "Random on every screen.scr", "Pipes on every screen.scr", "Maze on every screen.scr", "FlowerBox on every screen.scr" }; // separate entries up to version 1.3
+    const string Saver = "Win98 Advanced.scr";
+    static readonly string[] OldSavers = { "Random on every screen.scr", "Pipes on every screen.scr", "Maze on every screen.scr", "FlowerBox on every screen.scr", "Windows 98 Advanced.scr" }; // separate entries up to version 1.3, then one with this name up to 1.11
     static readonly string[] PictureFolders = { "Walls", "Floors", "Cielings", "Creatures", "Pipes" };
     static string sys = Environment.SystemDirectory, pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     static RegistryKey hive = Registry.LocalMachine;
@@ -208,7 +208,7 @@ static class Setup
                 if (was == null) return;
                 string now = Path.Combine(Environment.SystemDirectory, Saver); var b = new System.Text.StringBuilder(300);
                 if (File.Exists(now)) k.SetValue("SCRNSAVE.EXE", GetShortPathName(now, b, 300) > 0 ? b.ToString() : now);
-                if (was != OldSavers[0]) using (var o = Registry.CurrentUser.CreateSubKey(@"Software\" + FolderName))
+                if (was == OldSavers[1] || was == OldSavers[2] || was == OldSavers[3]) using (var o = Registry.CurrentUser.CreateSubKey(@"Software\" + FolderName))
                     foreach (string x in new[] { "Pipes", "Maze", "Flower" }) if (!was.StartsWith(x)) o.SetValue("Use" + x, 0);
             }
         }
@@ -261,7 +261,7 @@ static class Setup
             AcceptButton = go; CancelButton = cancel;
             title.Text = Removing ? "Uninstall the screensaver?" : "Welcome to " + Product;
             text.Text = Removing
-                ? "This removes the Windows 98 Advanced screensaver, and the pictures that came with it.\n\nPictures you added or changed yourself are left where they are:\n" + root
+                ? "This removes the Win98 Advanced screensaver, and the pictures that came with it.\n\nPictures you added or changed yourself are left where they are:\n" + root
                 : "This installs a screensaver that runs Pipes, Maze and FlowerBox on every monitor.\n\nIts pictures go in this folder. Add your own to it at any time:\n\n" + root + "\n\nWindows will ask for permission when you click Install.";
             bar.BringToFront(); ResumeLayout(false); FitDisplay();
         }
@@ -309,7 +309,7 @@ static class Setup
             title.Text = ok ? "All done" : "It did not finish";
             text.Text = !ok ? "The message before this one says why. You can run this again."
                 : Removing ? "The screensaver has been removed."
-                : "Pick \"Windows 98 Advanced\" in the screensaver settings.\n\nIts Settings button lets you choose what each monitor shows, and much more.\n\nTo uninstall, use Installed apps in Windows Settings.";
+                : "Pick \"Win98 Advanced\" in the screensaver settings.\n\nIts Settings button lets you choose what each monitor shows, and much more.\n\nTo uninstall, use Installed apps in Windows Settings.";
         }
 
         // Test: saves what the first and last page look like.
