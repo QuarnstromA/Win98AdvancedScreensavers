@@ -208,7 +208,9 @@ static partial class Program
         string file = files.Count > 0 ? files[0].Split('*')[0] : null; // none usable: Pipes' own picture
         l.Textures = string.Join("|", files.ToArray());
         v["Joint Type"] = l.Shape % 4;
-        v["MultiPipes"] = Maybe(Options.PipeMulti, 60) ? 1 : 0;
+        int few = Math.Max(1, Math.Min(16, Math.Min(Options.PipesMin, Options.PipesMax))), many = Math.Max(1, Math.Min(16, Math.Max(Options.PipesMin, Options.PipesMax)));
+        v["PipesMin"] = few; v["PipesMax"] = many; // read by PIPX.dll, which picks a number between them for every scene
+        v["MultiPipes"] = many > 1 ? 1 : 0;
         v["Textured"] = textured ? 1 : 0;
         v["Default Texture"] = file == null ? 1 : 0;
         v["Texture Name"] = file ?? "";

@@ -19,7 +19,7 @@ static partial class Program
         public static string Screens = "";            // Random only: "\\.\DISPLAY1=maze|\\.\DISPLAY2=black"
         public static int SceneMinutes = 5;
         // Pipes. Ticked choices are bits, first choice = 1. "Sometimes" choices: 0 never, 1 sometimes, 2 always.
-        public static int PipeJoints = 15, PipeTextured = 50, PipeMulti = 1, PipeSpeedMin = 10, PipeSpeedMax = 18;
+        public static int PipeJoints = 15, PipeTextured = 50, PipesMin = 1, PipesMax = 4, PipeSpeedMin = 10, PipeSpeedMax = 18;
         public static bool PipeOwnTexture = true, PipeAnimate = true;
         // Maze. Speeds are percentages of the original's.
         public static int MazeWalk = 52, MazePace = 75, Creatures = 1;
@@ -128,10 +128,10 @@ static partial class Program
             Text = "Screensaver Settings"; Font = new Font("Microsoft Sans Serif", 8.25f);
             BackColor = Color.FromArgb(192, 192, 192); ForeColor = Color.Black;
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; ShowInTaskbar = false; ShowIcon = false;
-            StartPosition = FormStartPosition.CenterParent; ClientSize = new Size(456, 462);
-            tabs.Bounds = new Rectangle(8, 8, 440, 412); Controls.Add(tabs);
+            StartPosition = FormStartPosition.CenterParent; ClientSize = new Size(456, 646);
+            tabs.Bounds = new Rectangle(8, 8, 440, 596); Controls.Add(tabs);
 
-            ScreensTab(Page("Screens")); PipesTab(Page("Pipes")); MazeTab(Page("Maze")); FlowerTab(Page("FlowerBox")); PlacesTab(Page("Folders"));
+            ScreensTab(Page("Screens")); PipesTab(Page("Pipes")); MazeTab(Page("Maze")); FlowerTab(Page("FlowerBox"));
 
             AddButton("&Preview", 8, delegate { Preview(); });
             AddButton("&Defaults", 92, delegate
@@ -163,7 +163,7 @@ static partial class Program
 
         Button AddButton(string text, int x, EventHandler click)
         {
-            var b = new Button { Text = text, Bounds = new Rectangle(x, 430, 78, 24), BackColor = SystemColorGray }; b.Click += click; Controls.Add(b); return b;
+            var b = new Button { Text = text, Bounds = new Rectangle(x, 614, 78, 24), BackColor = SystemColorGray }; b.Click += click; Controls.Add(b); return b;
         }
         static Color SystemColorGray { get { return Color.FromArgb(192, 192, 192); } }
         TabPage Page(string name) { var p = new TabPage(name) { BackColor = SystemColorGray }; tabs.TabPages.Add(p); return p; }
@@ -251,31 +251,36 @@ static partial class Program
         void PipesTab(Control p)
         {
             var g = Group(p, "Joints to pick from", 8, 46); Ticks(g, Joints, "PipeJoints", 12, 18, 96);
-            g = Group(p, "Textures", 60, 140);
+            g = Group(p, "Textures", 60, 168);
             Slide(g, "Scenes with textures", "PipeTextured", 0, 100, 18);
             Either(g, "One texture for all pipes in a scene", "Every pipe gets its own texture", "PipeOwnTexture", 48);
-            Say(g, "The pictures come from the pipe folder on the Folders tab.", 12, 94, 396);
-            Check(g, "Animate moving GIFs and the psychedelic textures", "PipeAnimate", 12, 114, 390);
-            g = Group(p, "Drawing", 206, 78);
-            Choice(g, "Several pipes at once", Often, "PipeMulti", 12, 18, 130, 110);
+            Check(g, "Animate moving GIFs and the psychedelic textures", "PipeAnimate", 12, 92, 390);
+            Place(g, "Folder", "PipeFolder", 116); Say(g, "While this folder is empty, the maze textures are used.", 106, 144, 300);
+            g = Group(p, "Drawing", 234, 78);
+            Range(g, "Pipes at once", "PipesMin", "PipesMax", 1, 16, 18, "(picked for every scene)");
             Range(g, "Speed between", "PipeSpeedMin", "PipeSpeedMax", 1, 20, 48, "(1 slowest, 20 fastest)");
         }
         void MazeTab(Control p)
         {
-            var g = Group(p, "Speed, compared with the original", 8, 78);
+            var g = Group(p, "Speed, compared with the original", 8, 76);
             Slide(g, "Walking", "MazeWalk", 15, 150, 16); Slide(g, "Spinning and effects", "MazePace", 20, 100, 44);
-            g = Group(p, "Creatures", 88, 98);
+            g = Group(p, "Walls, floor and ceiling", 90, 120);
+            Place(g, "Wall folder", "WallFolder", 16); Place(g, "Floor folder", "FloorFolder", 42); Place(g, "Ceiling folder", "CeilingFolder", 68);
+            Check(g, "Start a new maze with other ones at every new look", "MazeChanges", 12, 94, 396);
+            g = Group(p, "Creatures", 216, 124);
             Choice(g, "Show", new[] { "Pictures from the creature folder", "The original rat" }, "CreatureKind", 12, 16, 94, 220);
-            Choice(g, "Quality", Qualities, "CreatureQuality", 12, 42, 94, 220);
-            Say(g, "How many", 12, 72, 94); Number(g, "Creatures", 0, 10, 106, 69); Say(g, "(0 to 10)", 160, 72, 80);
-            g = Group(p, "Wall pictures", 188, 94);
+            Place(g, "Folder", "CreatureFolder", 42);
+            Choice(g, "Quality", Qualities, "CreatureQuality", 12, 70, 94, 220);
+            Say(g, "How many", 12, 99, 94); Number(g, "Creatures", 0, 10, 106, 96); Say(g, "(0 to 10)", 160, 99, 80);
+            g = Group(p, "Wall pictures", 346, 120);
             Choice(g, "Show", new[] { "My photos", "Maze's own picture" }, "PhotoKind", 12, 16, 94, 220);
-            Choice(g, "Quality", Qualities, "PhotoQuality", 12, 42, 94, 220);
-            Check(g, "Put them in gold frames", "PhotoFrames", 12, 68, 190); Check(g, "Include subfolders", "PhotoSubfolders", 210, 68, 180);
-            g = Group(p, "Other", 284, 92);
+            Place(g, "Folder", "PhotoFolder", 42);
+            Choice(g, "Quality", Qualities, "PhotoQuality", 12, 70, 94, 220);
+            Check(g, "Put them in gold frames", "PhotoFrames", 12, 95, 190); Check(g, "Include subfolders", "PhotoSubfolders", 210, 95, 180);
+            g = Group(p, "Other", 472, 92);
             Choice(g, "Floating text", new[] { "Lines from the text file", "The original OpenGL sign", "None" }, "TextKind", 12, 16, 94, 220);
-            Check(g, "Show the map", "MazeMap", 12, 42, 390);
-            Check(g, "Start a new maze with other walls, floor and ceiling at every new look", "MazeChanges", 12, 66, 396);
+            Place(g, "Text file", "TextFile", 42);
+            Check(g, "Show the map", "MazeMap", 12, 68, 390);
         }
         void FlowerTab(Control p)
         {
@@ -288,19 +293,14 @@ static partial class Program
             g = Group(p, "Shape", 222, 76);
             Range(g, "Detail between", "FlowerDetailMin", "FlowerDetailMax", 1, 10, 18, "(10 most detailed)"); Range(g, "Size between", "FlowerSizeMin", "FlowerSizeMax", 10, 100, 46, "(100 biggest)");
         }
-        void PlacesTab(Control p)
-        {
-            Say(p, "Any .bmp, .png, .jpg or .gif in these folders can show up.", 10, 10, 410);
-            string[,] rows = { { "Maze walls", "WallFolder" }, { "Maze floors", "FloorFolder" }, { "Maze ceilings", "CeilingFolder" }, { "Creatures", "CreatureFolder" }, { "Pipes (empty folder = maze pictures)", "PipeFolder" }, { "Photos for the maze walls", "PhotoFolder" }, { "Floating text (one line each)", "TextFile" } };
-            for (int i = 0; i < rows.GetLength(0); i++) Place(p, rows[i, 0], rows[i, 1], 32 + i * 48);
-        }
+        // A folder or file on one line. Any .bmp, .png, .jpg or .gif in the folders can show up.
         void Place(Control p, string label, string name, int y)
         {
-            bool file = name == "TextFile"; var f = Options.Field(name); Say(p, label, 10, y, 300);
-            var t = new TextBox { Bounds = new Rectangle(10, y + 17, 270, 20) }; p.Controls.Add(t); t.TextChanged += delegate { tips.SetToolTip(t, t.Text); };
+            bool file = name == "TextFile"; var f = Options.Field(name); Say(p, label, 12, y + 4, 92);
+            var t = new TextBox { Bounds = new Rectangle(106, y, 166, 20) }; p.Controls.Add(t); t.TextChanged += delegate { tips.SetToolTip(t, t.Text); };
             Action end = () => { t.SelectionStart = t.TextLength; t.ScrollToCaret(); }; // the last folder is the part that differs
             t.HandleCreated += delegate { t.BeginInvoke(end); }; t.Leave += delegate { end(); };
-            var b = new Button { Text = "Browse...", Bounds = new Rectangle(286, y + 16, 68, 22) }; var o = new Button { Text = "Open", Bounds = new Rectangle(358, y + 16, 62, 22) }; p.Controls.Add(b); p.Controls.Add(o);
+            var b = new Button { Text = "Browse...", Bounds = new Rectangle(278, y - 1, 66, 22) }; var o = new Button { Text = "Open", Bounds = new Rectangle(348, y - 1, 58, 22) }; p.Controls.Add(b); p.Controls.Add(o);
             show.Add(() => t.Text = Options.Path(name));
             take.Add(() => { string v = Environment.ExpandEnvironmentVariables(t.Text.Trim().Trim('"')); f.SetValue(null, string.Equals(v.TrimEnd('\\'), Options.DefaultPath(name), StringComparison.OrdinalIgnoreCase) ? "" : v); });
             places.Add(new KeyValuePair<string, TextBox>(label, t));
@@ -325,7 +325,8 @@ static partial class Program
             {
                 string v = Environment.ExpandEnvironmentVariables(x.Value.Text.Trim().Trim('"'));
                 if (v == "" || Directory.Exists(v) || File.Exists(v)) continue;
-                return Wrong(4, x.Key + ": this doesn't exist:\n\n" + v, x.Value);
+                Control page = x.Value; while (!(page is TabPage)) page = page.Parent;
+                return Wrong(tabs.TabPages.IndexOf((TabPage)page), x.Key + ": this doesn't exist:\n\n" + v, x.Value);
             }
             if (!Options.UsePipes && !Options.UseMaze && !Options.UseFlower) return Wrong(0, "Tick at least one screensaver to pick from.", null);
             if (Options.PipeJoints == 0) return Wrong(1, "Tick at least one kind of joint.", null);

@@ -35,7 +35,7 @@ typedef int (S *SetTexture)(P dev, u stage, P tex);
 #define CALL_GROW ((unsigned char *)0x100be0c)
 
 #define MAXPIC 64
-#define MAXPIPE 16
+#define MAXPIPE 64
 static W list[16384];
 static const W *file[MAXPIC], *moving[MAXPIC];
 static P tex[MAXPIC], device;
@@ -72,7 +72,7 @@ static Motion motion[MAXPIC];
 #define REPAINT_MS 30
 
 typedef struct { float world[16]; u material[17]; P vertices; u stride, type, start, count; Motion *m; } Piece;
-#define MAXPIECE 6000
+#define MAXPIECE 16000
 static Piece piece[MAXPIECE];
 static int nPieces;
 static Motion *now; /* of the pipe being painted, or 0 */
@@ -215,6 +215,47 @@ __asm__(".text\n"
         "_fromStart:\n popl %eax\n pushl $1\n pushl %esi\n pushl %eax\n jmp _choose@20\n"
         "_fromGrow:\n popl %eax\n pushl $0\n pushl %esi\n pushl %eax\n jmp _choose@20\n");
 
+/* ---- how many pipes grow at once ----
+ * Pipes draws 2 to 4 at once, or always 1, and has a list with room for 4 near the end of its scene record. With
+ * the settings PipesMin and PipesMax, the record gets a bigger list behind it, and the code below picks the number
+ * for every new scene. */
+#define ROOM 16
+static int pipesMin, pipesMax;
+int S howMany(unsigned char *scene, int total) __attribute__((used));
+int S howMany(unsigned char *scene, int total)
+{
+    int n = ((int (__attribute__((cdecl)) *)(int, int))0x100e1b4)(pipesMin, pipesMax); /* Pipes' own random number, both ends included */
+    int all = total * 3 / 2; /* pipes in the whole scene before it starts over */
+    if (n > 1) { if (all < n * 3 / 2) all = n * 3 / 2; *(int *)(scene + 0x1a0) = all; }
+    *(int *)(scene + 0x19c) = 0; /* Pipes decides afterwards whether the others chase the first one */
+    return n;
+}
+void pickPipes(void);
+__asm__(".text\n_pickPipes:\n pushl -4(%ebp)\n pushl %esi\n call _howMany@8\n ret\n");
+
+static void moreRoom(void)
+{
+    static u *const listAt[9] = { (u *)0x100eec8, (u *)0x100f593, (u *)0x100f5e5, (u *)0x100f730, (u *)0x100f888, (u *)0x100f905, (u *)0x100efac, (u *)0x100ee31, (u *)0x100f9b6 };
+    static const u was[9] = { 0x1b0, 0x1b0, 0x1b0, 0x1b0, 0x1b0, 0x1b0, 0x1b4, 0x1b8, 0x1b8 };
+    u *size = (u *)0x100dd8b, *maker = (u *)0x100eec2, *remover = (u *)0x100f5ba; unsigned char *pick = (unsigned char *)0x100f6a1;
+    const W *t; u len, old; int i;
+    static const W lowName[] = { 'P','i','p','e','s','M','i','n',0 }, highName[] = { 'P','i','p','e','s','M','a','x',0 };
+    if (lookUp(lowName, &pipesMin, &t, &len) != 1 || lookUp(highName, &pipesMax, &t, &len) != 1) return;
+    if (pipesMin < 1 || pipesMax < pipesMin || pipesMax > ROOM) return;
+    for (i = 0; i < 9; i++) if (*listAt[i] != was[i]) return; /* not the program we know: leave it alone */
+    if (*size != 0x1f4 || (*maker & 0xffff) != 0x046a || (*remover & 0xffff) != 0x046a || *(u *)pick != 0x717ef83b) return;
+    if (!VirtualProtect((P)0x100d000, 0x3000, 0x40, &old)) return;
+    *size = 0x1f4 + ROOM * 16;
+    ((unsigned char *)maker)[1] = ((unsigned char *)remover)[1] = ROOM;
+    for (i = 0; i < 9; i++) *listAt[i] = was[i] - 0x1b0 + 0x1f4;
+    /* call pickPipes; cmp eax,1; jle 0x100f716 (just one); jmp 0x100f6dc (several) */
+    pick[0] = 0xe8; *(u *)(pick + 1) = (u)pickPipes - (u)(pick + 5);
+    pick[5] = 0x83; pick[6] = 0xf8; pick[7] = 1;
+    pick[8] = 0x7e; pick[9] = 0x100f716 - 0x100f6ab;
+    pick[10] = 0xeb; pick[11] = 0x100f6dc - 0x100f6ad;
+    VirtualProtect((P)0x100d000, 0x3000, old, &old);
+}
+
 static int expected(const unsigned char *p) { return p[0] == 0xff && p[1] == 0x92 && *(const u *)(p + 2) == 0xf4; }
 static void redirect(unsigned char *p, void (*to)(void))
 {
@@ -225,6 +266,7 @@ int S DllMain(P h, u reason, P x)
     u old;
     if (reason != 1) return 1;
     useOwnSettings();
+    moreRoom();
     if (!VirtualProtect((P)0x100b000, 0x1000, 0x40, &old)) return 1;
     if (expected(CALL_START) && expected(CALL_GROW)) { /* else not the program we know: leave it alone */
         redirect(CALL_START, fromStart); redirect(CALL_GROW, fromGrow);

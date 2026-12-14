@@ -22,7 +22,7 @@ Moving GIFs play on pipes, and 256-color .bmp files whose names start with "Psyc
 In the maze, GIFs stay still.
 
 These pictures go into the installer. An installed copy uses the ones in
-`C:\Program Files\windows98AdvancedScreensavers`, unless the Folders tab in Settings says otherwise.
+`C:\Program Files\windows98AdvancedScreensavers`, unless the Pipes or Maze tab in Settings says otherwise.
 
 ## Building
 
