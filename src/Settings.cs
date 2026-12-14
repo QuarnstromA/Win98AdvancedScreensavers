@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -209,20 +210,20 @@ static partial class Program
         {
             Say(on, label, 12, y + 3, 100); Number(on, from, low, high, 114, y); Say(on, "to", 168, y + 3, 18); Number(on, to, low, high, 188, y); Say(on, note, 246, y + 3, 164);
         }
-        void Slide(Control on, string label, string name, int low, int high, int y)
+        void Slide(Control on, string label, string name, int low, int high, int y, string unit = "%", int x = 142)
         {
-            Say(on, label, 12, y + 5, 130); var v = Say(on, "", 366, y + 5, 42); var f = Options.Field(name);
-            var t = new TrackBar { Minimum = low, Maximum = high, TickStyle = TickStyle.None, SmallChange = 1, LargeChange = 10, AutoSize = false, Bounds = new Rectangle(142, y, 222, 26), BackColor = SystemColorGray }; on.Controls.Add(t);
-            t.ValueChanged += delegate { v.Text = t.Value + "%"; };
-            show.Add(() => { t.Value = Math.Max(low, Math.Min(high, (int)f.GetValue(null))); v.Text = t.Value + "%"; }); take.Add(() => f.SetValue(null, t.Value));
+            Say(on, label, 12, y + 5, x - 12); var v = Say(on, "", x + 224, y + 5, 42); var f = Options.Field(name);
+            var t = new TrackBar { Minimum = low, Maximum = high, TickStyle = TickStyle.None, SmallChange = 1, LargeChange = Math.Max(1, (high - low) / 8), AutoSize = false, Bounds = new Rectangle(x, y, 222, 26), BackColor = SystemColorGray }; on.Controls.Add(t);
+            t.ValueChanged += delegate { v.Text = t.Value + unit; };
+            show.Add(() => { t.Value = Math.Max(low, Math.Min(high, (int)f.GetValue(null))); v.Text = t.Value + unit; }); take.Add(() => f.SetValue(null, t.Value));
         }
 
         // Lowest and highest on one slider
-        void FromTo(Control on, string label, string from, string to, int low, int high, int y)
+        void FromTo(Control on, string label, string from, string to, int low, int high, int y, string least, string most)
         {
             Say(on, label, 12, y + 5, 100); var v = Say(on, "", 342, y + 5, 64); var a = Options.Field(from); var b = Options.Field(to);
             var s = new TwoHandles(low, high) { Bounds = new Rectangle(114, y, 222, 26), BackColor = SystemColorGray }; on.Controls.Add(s);
-            tips.SetToolTip(s, "Drag the left handle for the fewest and the right one for the most. A new number in between is picked for every scene.\nKeys: arrows move the left handle, Shift + arrows the right one.");
+            tips.SetToolTip(s, "Drag the left handle for the " + least + " and the right one for the " + most + ". A new number in between is picked for every scene.\nKeys: arrows move the left handle, Shift + arrows the right one.");
             s.Changed += delegate { v.Text = s.From == s.To ? "always " + s.From : s.From + " to " + s.To; };
             show.Add(() => s.Set((int)a.GetValue(null), (int)b.GetValue(null))); take.Add(() => { a.SetValue(null, s.From); b.SetValue(null, s.To); });
         }
@@ -277,6 +278,37 @@ static partial class Program
         }
 
         // ---- tabs ----
+        [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out int paths, out int modes);
+        [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref int paths, [Out] byte[] path, ref int modes, [Out] byte[] mode, IntPtr topology);
+        [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo([In, Out] byte[] info);
+
+        // What Windows' own display settings call each monitor: "\\.\DISPLAY1" -> "DELL U2720Q"
+        static Dictionary<string, string> MonitorNames()
+        {
+            var names = new Dictionary<string, string>();
+            try
+            {
+                const int PathSize = 72, ModeSize = 64; int paths, modes;
+                if (GetDisplayConfigBufferSizes(2, out paths, out modes) != 0) return names; // 2 = the ones in use
+                var path = new byte[paths * PathSize]; var mode = new byte[modes * ModeSize];
+                if (QueryDisplayConfig(2, ref paths, path, ref modes, mode, IntPtr.Zero) != 0) return names;
+                for (int i = 0; i < paths; i++)
+                {
+                    string device = DisplayText(1, 84, 20, 32, path, i * PathSize), name = DisplayText(2, 420, 36, 64, path, i * PathSize + 20);
+                    if (device == "" || name == "") continue;
+                    names[device] = names.ContainsKey(device) ? names[device] + " + " + name : name; // two monitors showing the same picture
+                }
+            }
+            catch { } // then they are just numbered
+            return names;
+        }
+        // One text from DisplayConfigGetDeviceInfo. The adapter and id (12 bytes) come from the path.
+        static string DisplayText(int what, int size, int textAt, int chars, byte[] path, int idAt)
+        {
+            var b = new byte[size]; BitConverter.GetBytes(what).CopyTo(b, 0); BitConverter.GetBytes(size).CopyTo(b, 4); Array.Copy(path, idAt, b, 8, 12);
+            return DisplayConfigGetDeviceInfo(b) != 0 ? "" : System.Text.Encoding.Unicode.GetString(b, textAt, chars * 2).Split('\0')[0].Trim();
+        }
+
         readonly List<KeyValuePair<string, ComboBox>> perScreen = new List<KeyValuePair<string, ComboBox>>();
         static readonly string[] screenKinds = { null, "pipes", "maze", "flower", "black" };
         void ScreensTab(Control p)
@@ -287,10 +319,12 @@ static partial class Program
             Either(g, "Completely random: each screen picks its own", "One random pick, shown on all screens", "SameSaver", 18);
             var list = new Panel { Bounds = new Rectangle(10, 62, 400, 80), AutoScroll = true }; g.Controls.Add(list);
             IntPtr before = SetThreadDpiAwarenessContext(new IntPtr(-4)); var screens = Screen.AllScreens; var sizes = new List<Rectangle>(); foreach (var s in screens) sizes.Add(RealBounds(s)); SetThreadDpiAwarenessContext(before);
+            var names = MonitorNames();
             for (int i = 0; i < screens.Length; i++)
             {
-                Say(list, "Screen " + (i + 1) + " (" + sizes[i].Width + " x " + sizes[i].Height + (screens[i].Primary ? ", main)" : ")"), 0, i * 26 + 4, 190);
-                var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Bounds = new Rectangle(192, i * 26, 180, 21) }; c.Items.AddRange(new[] { "Random, as chosen above", "Always Pipes", "Always Maze", "Always FlowerBox", "Stay black" }); list.Controls.Add(c);
+                string called; if (!names.TryGetValue(screens[i].DeviceName, out called)) called = "Screen " + (i + 1);
+                var l = Say(list, called + " (" + sizes[i].Width + " x " + sizes[i].Height + (screens[i].Primary ? ", main)" : ")"), 0, i * 26 + 4, 240); l.AutoEllipsis = true; l.UseMnemonic = false;
+                var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Bounds = new Rectangle(244, i * 26, 130, 21) }; c.Items.AddRange(new[] { "Random", "Always Pipes", "Always Maze", "Always FlowerBox", "Stay black" }); list.Controls.Add(c);
                 string device = screens[i].DeviceName; perScreen.Add(new KeyValuePair<string, ComboBox>(device, c));
                 show.Add(() => c.SelectedIndex = Math.Max(0, Array.IndexOf(screenKinds, Options.KindFor(device))));
             }
@@ -316,8 +350,8 @@ static partial class Program
             Check(g, "Animate moving GIFs and the psychedelic textures", "PipeAnimate", 12, 92, 390);
             Place(g, "Folder", "PipeFolder", 116); Say(g, "While this folder is empty, the maze textures are used.", 106, 144, 300);
             g = Group(p, "Drawing", 234, 78);
-            FromTo(g, "Pipes at once", "PipesMin", "PipesMax", 1, 10, 16);
-            Range(g, "Speed between", "PipeSpeedMin", "PipeSpeedMax", 1, 20, 48, "(1 slowest, 20 fastest)");
+            FromTo(g, "Pipes at once", "PipesMin", "PipesMax", 1, 10, 16, "fewest", "most");
+            FromTo(g, "Speed", "PipeSpeedMin", "PipeSpeedMax", 1, 20, 45, "slowest", "fastest");
         }
         void MazeTab(Control p)
         {
@@ -329,12 +363,12 @@ static partial class Program
             Choice(g, "Show", new[] { "Pictures from the creature folder", "The original rat" }, "CreatureKind", 12, 16, 94, 220);
             Place(g, "Folder", "CreatureFolder", 42);
             Choice(g, "Quality", Qualities, "CreatureQuality", 12, 70, 94, 220);
-            Say(g, "How many", 12, 99, 94); Number(g, "Creatures", 0, 10, 106, 96); Say(g, "(0 to 10)", 160, 99, 80);
+            Slide(g, "How many", "Creatures", 0, 10, 94, "", 106);
             g = Group(p, "Wall pictures", 322, 120);
             Choice(g, "Show", new[] { "My photos", "Maze's own picture" }, "PhotoKind", 12, 16, 94, 220);
             Place(g, "Folder", "PhotoFolder", 42);
             Choice(g, "Quality", Qualities, "PhotoQuality", 12, 70, 94, 220);
-            Check(g, "Put them in gold frames", "PhotoFrames", 12, 95, 190); Check(g, "Include subfolders", "PhotoSubfolders", 210, 95, 180);
+            Check(g, "Put them in gold frames", "PhotoFrames", 12, 95, 190); Check(g, "Search all subfolders for images", "PhotoSubfolders", 206, 95, 204);
             g = Group(p, "Other", 448, 92);
             Choice(g, "Floating text", new[] { "Lines from the text file", "The original OpenGL sign", "None" }, "TextKind", 12, 16, 94, 220);
             Place(g, "Text file", "TextFile", 42);
@@ -349,7 +383,7 @@ static partial class Program
             Choice(g, "Color cycling", Often, "FlowerCycle", 12, 46, 90, 96); Choice(g, "Smooth shading", Often, "FlowerSmooth", 212, 46, 90, 96);
             Choice(g, "Slanted", Often, "FlowerSlanted", 12, 74, 90, 96); Choice(g, "Two-sided", Often, "FlowerTwoSided", 212, 74, 90, 96);
             g = Group(p, "Shape", 222, 106);
-            FromTo(g, "Shapes at once", "FlowersMin", "FlowersMax", 1, 10, 16);
+            FromTo(g, "Shapes at once", "FlowersMin", "FlowersMax", 1, 10, 16, "fewest", "most");
             Range(g, "Detail between", "FlowerDetailMin", "FlowerDetailMax", 1, 10, 48, "(10 most detailed)"); Range(g, "Size between", "FlowerSizeMin", "FlowerSizeMax", 10, 100, 76, "(100 biggest)");
         }
         // A folder or file on one line. Any .bmp, .png, .jpg or .gif in the folders can show up.
