@@ -1,5 +1,5 @@
-/* PIPX.dll - gives every pipe in the old 3D Pipes program its own texture, and gives Pipes and FlowerBox
- * their own settings (see OwnSettings.h).
+/* PIPX.dll - gives every pipe in the old 3D Pipes program its own texture, lets more pipes grow at once, lets
+ * FlowerBox show several shapes at once, and gives both their own settings (see OwnSettings.h).
  * Pipes normally loads one picture and puts it on every pipe. EveryScreenPipes.exe (sspipes.scr with
  * its d3d8.dll import renamed; FlowerBox the same way) loads this instead; it passes the one d3d8 call straight on, and steps in
  * at the two places where a pipe sets its texture: when it starts and each time it grows.
@@ -219,7 +219,7 @@ __asm__(".text\n"
  * Pipes draws 2 to 4 at once, or always 1, and has a list with room for 4 near the end of its scene record. With
  * the settings PipesMin and PipesMax, the record gets a bigger list behind it, and the code below picks the number
  * for every new scene. */
-#define ROOM 16
+#define ROOM 10
 static int pipesMin, pipesMax;
 int S howMany(unsigned char *scene, int total) __attribute__((used));
 int S howMany(unsigned char *scene, int total)
@@ -256,6 +256,101 @@ static void moreRoom(void)
     VirtualProtect((P)0x100d000, 0x3000, old, &old);
 }
 
+/* ---- several FlowerBox shapes at once ----
+ * FlowerBox knows one shape. Everything about it is in three places: the settings and shape descriptions, the
+ * points and colors, and a few values in the program object (where it is, how far it has turned). So each shape
+ * gets its own copy of those, which is put in place before FlowerBox's own "move" and "draw" are run for it.
+ * The settings of the first shape have the usual names, the others are Geom1, Geom2 ... up to Boxes - 1. */
+#define MAXBOX 10
+typedef int (__attribute__((fastcall)) *Step)(unsigned char *app);
+#define STEPS ((Step *)0x10012f4) /* make ready, move, draw */
+#define CONFIG 0x1054190 /* ten settings, then the descriptions of the five shapes */
+#define CONFIG_WORDS 197
+#define POINTS 0x105a788 /* sizes, colors and the order of the points */
+#define POINTS_WORDS 0x8c4
+#define APP_WORDS 13 /* from app + 0x27ec */
+#define MAXPOINT 968
+static const u perPoint[3] = { 0x105cca0, 0x10654c0, 0x1068220 }; /* three numbers for each point: now, facing, original */
+static struct { int config[CONFIG_WORDS]; u points[POINTS_WORDS], at[3][MAXPOINT * 3]; float app[APP_WORDS]; int placed; } box[MAXBOX];
+static int nBoxes, config0[CONFIG_WORDS]; static Step realReady, realMove, realDrawBox;
+static u dice;
+static float chance(void) { dice = dice * 1664525 + 1013904223; return (float)(dice >> 8) / 16777216.0f; } /* 0 to 1 */
+
+static int __attribute__((fastcall)) boxReady(unsigned char *app)
+{
+    static const char name[10][10] = { "Smooth", "Slanted", "Cycle", "Spin", "Bloom", "Subdiv", "ColorPick", "ImageSize", "Geom", "TwoSided" };
+    float *state = (float *)(app + 0x27ec); int i, k, j, n; const W *t; u len; W w[12];
+    static int known;
+    if (!*(P *)(app + 0x2358)) return 0; /* no device yet */
+    if (!known) { known = 1; dice = GetTickCount() * 2654435761u; copy(config0, (P)CONFIG, CONFIG_WORDS); }
+    for (i = 0; i < nBoxes; i++) {
+        copy((P)CONFIG, config0, CONFIG_WORDS);
+        for (k = 0; i && k < 10; k++) {
+            for (j = 0; name[k][j]; j++) w[j] = name[k][j];
+            w[j] = '0' + i; w[j + 1] = 0;
+            if (lookUp(w, &n, &t, &len) == 1) ((int *)CONFIG)[k] = n;
+        }
+        if (((int *)CONFIG)[5] < 3) ((int *)CONFIG)[5] = 3; /* the same limits as for the first one */
+        if (((int *)CONFIG)[5] > 10) ((int *)CONFIG)[5] = 10;
+        if ((u)((int *)CONFIG)[8] > 4) ((int *)CONFIG)[8] = 0;
+        realReady(app);
+        copy(box[i].config, (P)CONFIG, CONFIG_WORDS); copy(box[i].points, (P)POINTS, POINTS_WORDS);
+        for (k = 0; k < 3; k++) copy(box[i].at[k], (P)perPoint[k], MAXPOINT * 3);
+        if (!box[i].placed) copy(box[i].app, state, APP_WORDS);
+        else for (k = 9; k < APP_WORDS; k++) if (k != 11) ((u *)box[i].app)[k] = ((u *)state)[k]; /* keep the place and the turn */
+    }
+    return 0;
+}
+static int __attribute__((fastcall)) boxMove(unsigned char *app) { return 0; } /* done while drawing, for each one */
+static int __attribute__((fastcall)) boxDraw(unsigned char *app)
+{
+    /* the more there are, the smaller */
+    static const float scale[MAXBOX] = { 1, 0.95f, 0.90f, 0.86f, 0.82f, 0.79f, 0.76f, 0.73f, 0.71f, 0.69f };
+    float *state = (float *)(app + 0x27ec); const int *screen = (const int *)(app + 0x235c);
+    P dev = *(P *)(app + 0x2358); int i, k, n;
+    if (!dev) return 0;
+    for (i = 0; i < nBoxes; i++) {
+        const unsigned char *shape;
+        copy((P)CONFIG, box[i].config, CONFIG_WORDS); copy((P)POINTS, box[i].points, POINTS_WORDS);
+        copy(state, box[i].app, APP_WORDS);
+        shape = *(const unsigned char **)(state + 12);
+        n = *(const int *)(shape + 0x78); if (n < 0 || n > MAXPOINT) continue;
+        for (k = 0; k < 3; k++) copy((P)perPoint[k], box[i].at[k], n * 3);
+        realMove(app);
+        if (!box[i].placed) { /* it starts in the middle: give each its own place, direction, turn and color */
+            box[i].placed = 1;
+            for (k = 0; k < 2; k++) {
+                float size = state[2 + k] * scale[nBoxes - 1], room = (float)(screen[2 + k] - screen[k]) - size;
+                state[2 + k] = size; state[k] = screen[k] + room * chance();
+                state[4 + k] *= (0.6f + 0.8f * chance()) * (chance() < 0.5f ? -1 : 1);
+                if (((int *)CONFIG)[3]) state[6 + k] = 360 * chance();
+            }
+            state[11] = 360 * chance();
+            if (((int *)CONFIG)[4]) state[9] = *(const float *)(shape + 0x7c) + (*(const float *)(shape + 0x80) - *(const float *)(shape + 0x7c)) * chance();
+        }
+        (*(int (S ***)(P, u, u))dev)[50](dev, 22, ((int *)CONFIG)[9] == 0x408 ? 1 : 2); /* show the insides or not */
+        *(unsigned char *)0x1005542 = i ? 2 : 3; /* only the first one clears the picture; the others just go in front */
+        realDrawBox(app);
+        copy(box[i].app, state, APP_WORDS);
+    }
+    return 0;
+}
+static void moreBoxes(void)
+{
+    static const W name[] = { 'B','o','x','e','s',0 }; unsigned char *save = (unsigned char *)0x100449e; u old; const W *t; u len;
+    if (STEPS[0] != (Step)0x1004e91 || STEPS[1] != (Step)0x1004b88 || STEPS[2] != (Step)0x10054d8) return; /* not FlowerBox */
+    if (*(u *)save != 0x100415ff || *(unsigned short *)0x1005541 != 0x036a || !own[0]) return;
+    if (!VirtualProtect((P)0x1004000, 0x2000, 0x40, &old)) return; /* stays so: boxDraw changes one number in there */
+    /* FlowerBox saves its settings every time it starts. These are not the user's: skip that.
+     * (Instead of opening the registry key, take away the nine values and go on as if that failed.) */
+    save[0] = 0x83; save[1] = 0xc4; save[2] = 0x24; save[3] = save[4] = save[5] = 0x90;
+    if (lookUp(name, &nBoxes, &t, &len) != 1 || nBoxes < 2 || nBoxes > MAXBOX) return;
+    if (!VirtualProtect((P)STEPS, 12, 0x40, &old)) return;
+    realReady = STEPS[0]; realMove = STEPS[1]; realDrawBox = STEPS[2];
+    STEPS[0] = boxReady; STEPS[1] = boxMove; STEPS[2] = boxDraw;
+    VirtualProtect((P)STEPS, 12, old, &old);
+}
+
 static int expected(const unsigned char *p) { return p[0] == 0xff && p[1] == 0x92 && *(const u *)(p + 2) == 0xf4; }
 static void redirect(unsigned char *p, void (*to)(void))
 {
@@ -266,6 +361,7 @@ int S DllMain(P h, u reason, P x)
     u old;
     if (reason != 1) return 1;
     useOwnSettings();
+    moreBoxes();
     moreRoom();
     if (!VirtualProtect((P)0x100b000, 0x1000, 0x40, &old)) return 1;
     if (expected(CALL_START) && expected(CALL_GROW)) { /* else not the program we know: leave it alone */

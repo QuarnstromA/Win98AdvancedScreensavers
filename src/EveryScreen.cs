@@ -180,6 +180,19 @@ static partial class Program
 
     static Look ChooseFlower(List<int> avoid)
     {
+        // Several at once: the first has the usual names, the others Geom1, Geom2 ... (see PipePics.c)
+        var l = ChooseBox(avoid); int boxes = Between(Options.FlowersMin, Options.FlowersMax, 1, 10);
+        var here = new List<int> { l.Shape };
+        for (int i = 1; i < boxes; i++)
+        {
+            var one = ChooseBox(here); here.Add(one.Shape); if (here.Count == 5) here.Clear(); // all five used: start again
+            foreach (var x in one.Values) l.Values[x.Key + i] = x.Value;
+        }
+        l.Values["Boxes"] = boxes; if (boxes > 1) l.Summary = boxes + " shapes, " + l.Summary + " first";
+        return l;
+    }
+    static Look ChooseBox(List<int> avoid)
+    {
         var l = new Look(); var v = l.Values;
         for (int i = 0; i < 40; i++) { l.Shape = OneOf(Options.FlowerShapes, 5); if (!avoid.Contains(l.Shape)) break; }
         bool spin = Maybe(Options.FlowerSpin, 75), bloom = Maybe(Options.FlowerBloom, 80);
@@ -208,7 +221,7 @@ static partial class Program
         string file = files.Count > 0 ? files[0].Split('*')[0] : null; // none usable: Pipes' own picture
         l.Textures = string.Join("|", files.ToArray());
         v["Joint Type"] = l.Shape % 4;
-        int few = Math.Max(1, Math.Min(16, Math.Min(Options.PipesMin, Options.PipesMax))), many = Math.Max(1, Math.Min(16, Math.Max(Options.PipesMin, Options.PipesMax)));
+        int few = Math.Max(1, Math.Min(10, Math.Min(Options.PipesMin, Options.PipesMax))), many = Math.Max(1, Math.Min(10, Math.Max(Options.PipesMin, Options.PipesMax)));
         v["PipesMin"] = few; v["PipesMax"] = many; // read by PIPX.dll, which picks a number between them for every scene
         v["MultiPipes"] = many > 1 ? 1 : 0;
         v["Textured"] = textured ? 1 : 0;

@@ -28,7 +28,7 @@ static partial class Program
             public static int PhotoQuality = 0, CreatureQuality = 3; // 0 = best ... 4 = blockiest, see Qualities
         // FlowerBox
         public static int FlowerShapes = 31, FlowerColors = 7, FlowerSpin = 1, FlowerBloom = 1, FlowerCycle = 1, FlowerSmooth = 1, FlowerSlanted = 1, FlowerTwoSided = 1;
-        public static int FlowerDetailMin = 3, FlowerDetailMax = 10, FlowerSizeMin = 60, FlowerSizeMax = 100;
+        public static int FlowersMin = 1, FlowersMax = 4, FlowerDetailMin = 3, FlowerDetailMax = 10, FlowerSizeMin = 60, FlowerSizeMax = 100;
         // Where things are. Empty = the usual place.
         public static string WallFolder = "", FloorFolder = "", CeilingFolder = "", CreatureFolder = "", PipeFolder = "", PhotoFolder = "", TextFile = "";
 
@@ -217,6 +217,65 @@ static partial class Program
             show.Add(() => { t.Value = Math.Max(low, Math.Min(high, (int)f.GetValue(null))); v.Text = t.Value + "%"; }); take.Add(() => f.SetValue(null, t.Value));
         }
 
+        // Lowest and highest on one slider
+        void FromTo(Control on, string label, string from, string to, int low, int high, int y)
+        {
+            Say(on, label, 12, y + 5, 100); var v = Say(on, "", 342, y + 5, 64); var a = Options.Field(from); var b = Options.Field(to);
+            var s = new TwoHandles(low, high) { Bounds = new Rectangle(114, y, 222, 26), BackColor = SystemColorGray }; on.Controls.Add(s);
+            tips.SetToolTip(s, "Drag the left handle for the fewest and the right one for the most. A new number in between is picked for every scene.\nKeys: arrows move the left handle, Shift + arrows the right one.");
+            s.Changed += delegate { v.Text = s.From == s.To ? "always " + s.From : s.From + " to " + s.To; };
+            show.Add(() => s.Set((int)a.GetValue(null), (int)b.GetValue(null))); take.Add(() => { a.SetValue(null, s.From); b.SetValue(null, s.To); });
+        }
+
+        // A slider like Windows 98's, with two handles. They stand side by side when both have the same number.
+        class TwoHandles : Control
+        {
+            readonly int low, high; int held, grip; // held: 0 none, 1 left, 2 right
+            public int From, To; public event EventHandler Changed;
+            public TwoHandles(int low, int high) { this.low = low; this.high = high; From = low; To = high; SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Selectable | ControlStyles.ResizeRedraw, true); TabStop = true; }
+            public void Set(int a, int b) { a = Math.Max(low, Math.Min(high, a)); b = Math.Max(low, Math.Min(high, b)); From = Math.Min(a, b); To = Math.Max(a, b); Invalidate(); if (Changed != null) Changed(this, EventArgs.Empty); }
+            int Thick { get { return Math.Max(9, Height * 11 / 26) | 1; } }
+            int Track { get { return Width - 2 * Thick - 4; } }
+            Rectangle Handle1(bool right) { int x = 2 + (int)Math.Round((double)((right ? To : From) - low) * Track / (high - low)) + (right ? Thick : 0); return new Rectangle(x, Height / 10, Thick, Height * 8 / 10); }
+            int At(int x, bool right) { return low + (int)Math.Round((double)(x - 2 - (right ? Thick : 0)) * (high - low) / Track); }
+            void Move1(bool right, int v) { if (right) Set(From, Math.Max(From, v)); else Set(Math.Min(To, v), To); }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics; var a = Handle1(false); var b = Handle1(true); int h = Math.Max(4, Height / 6), y = a.Top + a.Height * 4 / 10 - h / 2;
+                var line = new Rectangle(1, y, Width - 2, h); ControlPaint.DrawBorder3D(g, line, Border3DStyle.Sunken);
+                using (var fill = new SolidBrush(Color.FromArgb(0, 0, 128))) g.FillRectangle(fill, a.Left + Thick / 2, y + h / 2 - 1, b.Left - a.Left, Math.Max(2, h / 2 - 1)); // what can be picked
+                Draw(g, a); Draw(g, b);
+                if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, ClientRectangle);
+            }
+            static void Draw(Graphics g, Rectangle r)
+            {
+                int l = r.Left, t = r.Top, e = r.Right - 1, b = r.Bottom - 1, m = (l + e) / 2, s = b - (e - l) / 2;
+                using (var face = new SolidBrush(SystemColorGray)) g.FillPolygon(face, new[] { new Point(l, t), new Point(e, t), new Point(e, s), new Point(m, b), new Point(l, s) });
+                g.DrawLines(Pens.White, new[] { new Point(e - 1, t), new Point(l, t), new Point(l, s), new Point(m, b) });
+                using (var dark = new Pen(Color.FromArgb(128, 128, 128))) g.DrawLines(dark, new[] { new Point(e - 1, t + 1), new Point(e - 1, s), new Point(m, b - 1) });
+                g.DrawLines(Pens.Black, new[] { new Point(e, t), new Point(e, s), new Point(m, b) });
+            }
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                base.OnMouseDown(e); Focus(); if (e.Button != MouseButtons.Left) return;
+                var a = Handle1(false); var b = Handle1(true); int x = e.X;
+                held = x < a.Right ? 1 : x >= b.Left ? 2 : x - a.Right < b.Left - x ? 1 : 2; // between them: the nearer one comes along
+                var r = held == 1 ? a : b; grip = x >= r.Left && x < r.Right ? x - r.Left : Thick / 2; OnMouseMove(e);
+            }
+            protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (held != 0) Move1(held == 2, At(e.X - grip, held == 2)); }
+            protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); held = 0; }
+            protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (!Capture) held = 0; }
+            protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+            protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+            protected override bool IsInputKey(Keys k) { k &= Keys.KeyCode; return k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                base.OnKeyDown(e); int d = e.KeyCode == Keys.Left || e.KeyCode == Keys.Down ? -1 : e.KeyCode == Keys.Right || e.KeyCode == Keys.Up ? 1 : 0;
+                if (d != 0) Move1(e.Shift, (e.Shift ? To : From) + d);
+            }
+        }
+
         // ---- tabs ----
         readonly List<KeyValuePair<string, ComboBox>> perScreen = new List<KeyValuePair<string, ComboBox>>();
         static readonly string[] screenKinds = { null, "pipes", "maze", "flower", "black" };
@@ -257,7 +316,7 @@ static partial class Program
             Check(g, "Animate moving GIFs and the psychedelic textures", "PipeAnimate", 12, 92, 390);
             Place(g, "Folder", "PipeFolder", 116); Say(g, "While this folder is empty, the maze textures are used.", 106, 144, 300);
             g = Group(p, "Drawing", 234, 78);
-            Range(g, "Pipes at once", "PipesMin", "PipesMax", 1, 16, 18, "(picked for every scene)");
+            FromTo(g, "Pipes at once", "PipesMin", "PipesMax", 1, 10, 16);
             Range(g, "Speed between", "PipeSpeedMin", "PipeSpeedMax", 1, 20, 48, "(1 slowest, 20 fastest)");
         }
         void MazeTab(Control p)
@@ -290,8 +349,9 @@ static partial class Program
             Choice(g, "Spin", Often, "FlowerSpin", 12, 18, 90, 96); Choice(g, "Bloom", Often, "FlowerBloom", 212, 18, 90, 96);
             Choice(g, "Color cycling", Often, "FlowerCycle", 12, 46, 90, 96); Choice(g, "Smooth shading", Often, "FlowerSmooth", 212, 46, 90, 96);
             Choice(g, "Slanted", Often, "FlowerSlanted", 12, 74, 90, 96); Choice(g, "Two-sided", Often, "FlowerTwoSided", 212, 74, 90, 96);
-            g = Group(p, "Shape", 222, 76);
-            Range(g, "Detail between", "FlowerDetailMin", "FlowerDetailMax", 1, 10, 18, "(10 most detailed)"); Range(g, "Size between", "FlowerSizeMin", "FlowerSizeMax", 10, 100, 46, "(100 biggest)");
+            g = Group(p, "Shape", 222, 106);
+            FromTo(g, "Shapes at once", "FlowersMin", "FlowersMax", 1, 10, 16);
+            Range(g, "Detail between", "FlowerDetailMin", "FlowerDetailMax", 1, 10, 48, "(10 most detailed)"); Range(g, "Size between", "FlowerSizeMin", "FlowerSizeMax", 10, 100, 76, "(100 biggest)");
         }
         // A folder or file on one line. Any .bmp, .png, .jpg or .gif in the folders can show up.
         void Place(Control p, string label, string name, int y)
