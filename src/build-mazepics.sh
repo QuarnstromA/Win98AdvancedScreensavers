@@ -18,7 +18,7 @@ lib() { # make a small import library for the functions we use from one Windows 
     { echo "LIBRARY $1"; echo EXPORTS; l=$1; shift; for s in "$@"; do nm m.o | awk '$1=="U"{print $2}' | sed 's/^_//' | grep -E "^$s(@|\$)" || true; done; } > i.def
     dlltool -m i386 --as-flags=--32 -k -d i.def -l "lib$l.a"
 }
-lib kernel32.dll CreateFileA DeleteFileA ReadFile CloseHandle GetFileSize GetEnvironmentVariableA GetEnvironmentVariableW MultiByteToWideChar WideCharToMultiByte GetModuleHandleA LoadLibraryA GetProcAddress GetTickCount Sleep WriteFile VirtualAlloc VirtualFree VirtualProtect
+lib kernel32.dll CreateFileA DeleteFileA ReadFile CloseHandle GetFileSize GetEnvironmentVariableA GetEnvironmentVariableW MultiByteToWideChar WideCharToMultiByte GetModuleHandleA LoadLibraryA GetProcAddress GetTickCount Sleep OpenEventA SetEvent WaitForSingleObject WriteFile VirtualAlloc VirtualFree VirtualProtect
 lib user32.dll wsprintfA
 { echo "LIBRARY MAZEPICS.dll"; echo EXPORTS
   for f in $all; do

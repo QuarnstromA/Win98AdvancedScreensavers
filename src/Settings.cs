@@ -24,7 +24,7 @@ static partial class Program
         // Maze. Speeds are percentages of the original's.
         public static int MazeWalk = 52, MazePace = 75, Creatures = 1;
         public static int CreatureKind = 0, TextKind = 0, PhotoKind = 0; // 0 = your own, 1 = Maze's own, 2 = none (text only)
-        public static bool MazeMap = false, MazeChanges = false, PhotoFrames = true, PhotoSubfolders = true;
+        public static bool MazeMap = false, PhotoFrames = true, PhotoSubfolders = true;
             public static int PhotoQuality = 0, CreatureQuality = 3; // 0 = best ... 4 = blockiest, see Qualities
         // FlowerBox
         public static int FlowerShapes = 31, FlowerColors = 7, FlowerSpin = 1, FlowerBloom = 1, FlowerCycle = 1, FlowerSmooth = 1, FlowerSlanted = 1, FlowerTwoSided = 1;
@@ -128,8 +128,8 @@ static partial class Program
             Text = "Screensaver Settings"; Font = new Font("Microsoft Sans Serif", 8.25f);
             BackColor = Color.FromArgb(192, 192, 192); ForeColor = Color.Black;
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; ShowInTaskbar = false; ShowIcon = false;
-            StartPosition = FormStartPosition.CenterParent; ClientSize = new Size(456, 646);
-            tabs.Bounds = new Rectangle(8, 8, 440, 596); Controls.Add(tabs);
+            StartPosition = FormStartPosition.CenterParent; ClientSize = new Size(456, 622);
+            tabs.Bounds = new Rectangle(8, 8, 440, 572); Controls.Add(tabs);
 
             ScreensTab(Page("Screens")); PipesTab(Page("Pipes")); MazeTab(Page("Maze")); FlowerTab(Page("FlowerBox"));
 
@@ -163,7 +163,7 @@ static partial class Program
 
         Button AddButton(string text, int x, EventHandler click)
         {
-            var b = new Button { Text = text, Bounds = new Rectangle(x, 614, 78, 24), BackColor = SystemColorGray }; b.Click += click; Controls.Add(b); return b;
+            var b = new Button { Text = text, Bounds = new Rectangle(x, 590, 78, 24), BackColor = SystemColorGray }; b.Click += click; Controls.Add(b); return b;
         }
         static Color SystemColorGray { get { return Color.FromArgb(192, 192, 192); } }
         TabPage Page(string name) { var p = new TabPage(name) { BackColor = SystemColorGray }; tabs.TabPages.Add(p); return p; }
@@ -303,7 +303,7 @@ static partial class Program
             });
             g = Group(p, "Looks", 214, 94);
             Either(g, "Each screen gets its own look", "Screens running the same screensaver share one look", "SameLook", 18);
-            Say(g, "New look every", 12, 67, 86); Number(g, "SceneMinutes", 1, 600, 100, 64); Say(g, "minutes (Maze only if turned on in its tab)", 154, 67, 250);
+            Say(g, "New look every", 12, 67, 86); Number(g, "SceneMinutes", 1, 600, 100, 64); Say(g, "minutes (a maze runs until it is solved)", 154, 67, 250);
             g = Group(p, "Waking up", 314, 46);
             Check(g, "Moving the mouse also closes the screensaver", "WakeOnMove", 12, 18, 390);
         }
@@ -323,20 +323,19 @@ static partial class Program
         {
             var g = Group(p, "Speed, compared with the original", 8, 76);
             Slide(g, "Walking", "MazeWalk", 15, 150, 16); Slide(g, "Spinning and effects", "MazePace", 20, 100, 44);
-            g = Group(p, "Walls, floor and ceiling", 90, 120);
+            g = Group(p, "Walls, floor and ceiling", 90, 96);
             Place(g, "Wall folder", "WallFolder", 16); Place(g, "Floor folder", "FloorFolder", 42); Place(g, "Ceiling folder", "CeilingFolder", 68);
-            Check(g, "Start a new maze with other ones at every new look", "MazeChanges", 12, 94, 396);
-            g = Group(p, "Creatures", 216, 124);
+            g = Group(p, "Creatures", 192, 124);
             Choice(g, "Show", new[] { "Pictures from the creature folder", "The original rat" }, "CreatureKind", 12, 16, 94, 220);
             Place(g, "Folder", "CreatureFolder", 42);
             Choice(g, "Quality", Qualities, "CreatureQuality", 12, 70, 94, 220);
             Say(g, "How many", 12, 99, 94); Number(g, "Creatures", 0, 10, 106, 96); Say(g, "(0 to 10)", 160, 99, 80);
-            g = Group(p, "Wall pictures", 346, 120);
+            g = Group(p, "Wall pictures", 322, 120);
             Choice(g, "Show", new[] { "My photos", "Maze's own picture" }, "PhotoKind", 12, 16, 94, 220);
             Place(g, "Folder", "PhotoFolder", 42);
             Choice(g, "Quality", Qualities, "PhotoQuality", 12, 70, 94, 220);
             Check(g, "Put them in gold frames", "PhotoFrames", 12, 95, 190); Check(g, "Include subfolders", "PhotoSubfolders", 210, 95, 180);
-            g = Group(p, "Other", 472, 92);
+            g = Group(p, "Other", 448, 92);
             Choice(g, "Floating text", new[] { "Lines from the text file", "The original OpenGL sign", "None" }, "TextKind", 12, 16, 94, 220);
             Place(g, "Text file", "TextFile", 42);
             Check(g, "Show the map", "MazeMap", 12, 68, 390);

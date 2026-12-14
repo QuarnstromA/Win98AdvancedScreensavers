@@ -25,6 +25,9 @@ P S LoadLibraryA(const char *);
 P S GetProcAddress(P, const char *);
 u S GetTickCount(void);
 void S Sleep(u);
+P S OpenEventA(u, int, const char *);
+int S SetEvent(P);
+u S WaitForSingleObject(P, u);
 P S VirtualAlloc(P, u, u, u);
 int S VirtualFree(P, u, u);
 int S VirtualProtect(P, u, u, u *);
@@ -362,6 +365,41 @@ void S my_glEnd(void)
 #define FRAME_US (NATURAL_MS * 1000 * 100 / speedPercent)
 #define FROM_FRAME_END 0x10045ebu
 
+/* ---- one maze, then the next ----
+ * Left alone, Maze builds a new maze with the same pictures when one is solved. Here each copy of Maze does one maze,
+ * and the next copy, with other pictures, is already waiting behind it. MAZE_TURN is the start of the names of three events:
+ *     _go     set for us: our walls may rise
+ *     _shown  set by us: we have started, so the copy in front of us can be closed
+ *     _down   set by us: our maze is solved and its walls have sunk into the floor
+ * Waiting is done by giving Maze a stage it does not know: it then keeps drawing the same thing. */
+#define STAGE (*(int *)0x101c13c) /* 0 build a maze, 1 walls rise, 2 walk, 3 walls sink, 4 turned upside down */
+#define WAITING 5
+static void takeTurns(void)
+{
+    static P go, shown, down; static int begun = -1, held; static u since;
+    if (begun < 0) {
+        char name[120], full[140]; u n = GetEnvironmentVariableA("MAZE_TURN", name, 120);
+        begun = 3; /* without it, Maze goes on by itself as it always did */
+        if (n == 0 || n >= 120) return;
+        wsprintfA(full, "%s_go", name); go = OpenEventA(0x100002, 0, full);
+        wsprintfA(full, "%s_shown", name); shown = OpenEventA(0x100002, 0, full);
+        wsprintfA(full, "%s_down", name); down = OpenEventA(0x100002, 0, full);
+        if (!go || !shown || !down) return;
+        begun = 0;
+    }
+#ifdef SOLVE_AFTER
+    { static int steps; if (begun == 2 && STAGE == 2 && ++steps == SOLVE_AFTER) STAGE = 3; } /* for testing */
+#endif
+    if (begun == 0) {
+        if (WaitForSingleObject(go, 0) == 0) { begun = 1; if (held) STAGE = held; }
+        else { if (!held) held = STAGE; STAGE = WAITING; Sleep(60); }
+    } else if (begun == 1) { begun = 2; SetEvent(shown); } /* the frame before this one is on the screen by now */
+    else if (begun == 2) {
+        if (STAGE == 0) { STAGE = WAITING; since = GetTickCount(); SetEvent(down); }
+        else if (STAGE == WAITING && GetTickCount() - since > 20000) STAGE = 0; /* nobody took over: go on alone */
+    }
+}
+
 void S begin2(u m);
 void S my_glFlush(void)
 {
@@ -377,6 +415,7 @@ void S my_glFlush(void)
         if (finer) finer(1); /* lets Sleep wake on time; ends with the program */
     }
     rFlush();
+    if ((u)__builtin_return_address(0) == FROM_FRAME_END) takeTurns();
     if (speedPercent < 100 && clock && (u)__builtin_return_address(0) == FROM_FRAME_END) {
         u now = clock();
         int left = (int)(due - now);

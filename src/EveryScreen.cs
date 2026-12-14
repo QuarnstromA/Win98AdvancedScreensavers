@@ -261,11 +261,58 @@ static partial class Program
         return ready;
     }
 
-    // One monitor's current scene. The next one loads behind it, then the old one closes to reveal it.
+    // One monitor's current scene. The next one loads in a window of its own behind it, then the two change places.
+    // (In one window they would paint over each other: the screen flashed black for a moment.)
     class Scene
     {
-        public string Kind; public int Screen; public Cover Cover; public Process Current, Next; public IntPtr OldWindow; public string Art, NextArt;
-        public int Shape = -1, Round; public double Due; public double LaunchedAt, SeenAt;
+        public string Kind; public int Screen; public Cover Cover, NextCover; public bool TruePixels; public Process Current, Next; public string Art, NextArt;
+        public int Shape = -1, Round; public double Due; public double LaunchedAt, SeenAt, GoAt;
+        public Turn Turn, NextTurn; // Maze only
+    }
+    // Lets one copy of Maze take over from another at the right moment; see takeTurns in MazePics.c.
+    class Turn : IDisposable
+    {
+        static int count;
+        public readonly string Name = "EveryScreenMaze_" + Process.GetCurrentProcess().Id + "_" + ++count;
+        public readonly System.Threading.EventWaitHandle Go, Shown, Down;
+        public Turn(bool go) { Go = Make("_go", go); Shown = Make("_shown", false); Down = Make("_down", false); }
+        System.Threading.EventWaitHandle Make(string end, bool set) { return new System.Threading.EventWaitHandle(set, System.Threading.EventResetMode.ManualReset, Name + end); }
+        public void Dispose() { Go.Close(); Shown.Close(); Down.Close(); }
+    }
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, uint flags);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+
+    static Cover CoverBehind(Scene s)
+    {
+        IntPtr before = s.TruePixels ? SetThreadDpiAwarenessContext(new IntPtr(-4)) : IntPtr.Zero;
+        var r = s.Cover.Area; var c = new Cover(r) { TopMost = false }; c.FormClosed += delegate { Application.ExitThread(); };
+        for (int i = 0; i < 2; i++) SetWindowPos(c.Handle, s.Cover.Handle, r.X, r.Y, r.Width, r.Height, 0x50); // show it right behind, without taking the focus. Twice, as the first can change its scaling
+        if (s.TruePixels) SetThreadDpiAwarenessContext(before);
+        return c;
+    }
+    static void BringForward(Scene s)
+    {
+        if (s.NextCover == null) return;
+        SetWindowPos(s.NextCover.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13); // in front of everything
+        if (GetForegroundWindow() == s.Cover.Handle) SetForegroundWindow(s.NextCover.Handle);
+        ShowWindow(s.Cover.Handle, 0);
+    }
+
+    const double PrepareAfter = 10; // seconds into a maze, so it does not slow down the start
+
+    // A maze runs until it is solved. The next one, with other pictures, waits behind it until the walls have sunk
+    // into the floor, and then raises its own. Returns whether it is time to close the old one.
+    static bool MazeTakesOver(Scene s, double now)
+    {
+        if (s.Next.HasExited) // could not start: try again later
+        {
+            children.Remove(s.Next); DropArt(s.NextArt); s.NextTurn.Dispose(); s.NextCover.Dispose(); s.NextCover = null; s.Next = null; s.NextTurn = null; s.NextArt = null; s.GoAt = 0; s.Due = now + 5;
+            return false;
+        }
+        if (s.GoAt == 0 && (s.Current.HasExited || s.Turn.Down.WaitOne(0))) { s.GoAt = now; s.NextTurn.Go.Set(); }
+        return s.GoAt > 0 && (s.NextTurn.Shown.WaitOne(0) || now - s.GoAt > 8);
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
 
@@ -297,15 +344,16 @@ static partial class Program
         {
             if (s.Next == null) continue;
             Use(s.Kind);
-            IntPtr top = FindWindowEx(s.Cover.Handle, IntPtr.Zero, null, null);
-            if (top != IntPtr.Zero && top == s.OldWindow) top = FindWindowEx(s.Cover.Handle, top, null, null); // new copies open behind the old one
-            if (s.SeenAt == 0 && top != IntPtr.Zero && top != s.OldWindow) s.SeenAt = now;
+            if (maze && s.Current != null) { if (!MazeTakesOver(s, now)) continue; s.SeenAt = now - 3; }
+            if (s.SeenAt == 0 && FindWindowEx((s.NextCover ?? s.Cover).Handle, IntPtr.Zero, null, null) != IntPtr.Zero) s.SeenAt = now;
             bool ready = s.SeenAt > 0 && now - s.SeenAt > 2.2; // it needs a moment to start drawing; until then the old one stays in front
             if (!ready && now - s.LaunchedAt < 6 && !s.Next.HasExited) continue;
+            BringForward(s);
             if (s.Current != null) { try { if (!s.Current.HasExited) s.Current.Kill(); } catch { } children.Remove(s.Current); DropArt(s.Art); }
-            s.Art = s.NextArt;
+            if (s.NextCover != null) { s.Cover.Dispose(); s.Cover = s.NextCover; s.NextCover = null; }
+            s.Art = s.NextArt; if (s.Turn != null) s.Turn.Dispose(); s.Turn = s.NextTurn; s.NextTurn = null; s.GoAt = 0;
             s.Current = s.Next; s.Next = null;
-            s.Due = maze && !Options.MazeChanges ? double.MaxValue : now + SceneSeconds * (Options.SameLook ? 1 : 0.95 + rnd.NextDouble() * 0.1);
+            s.Due = maze ? now + PrepareAfter : now + SceneSeconds * (Options.SameLook ? 1 : 0.95 + rnd.NextDouble() * 0.1);
         }
         foreach (var s in scenes)
         {
@@ -314,9 +362,9 @@ static partial class Program
             var avoid = new List<int>();
             foreach (var o in scenes) if (o.Kind == s.Kind && o.Shape >= 0 && avoid.Count < 4 && !avoid.Contains(o.Shape)) avoid.Add(o.Shape);
             var look = Prepare(avoid, s.Round++); s.Shape = look.Shape;
-            s.OldWindow = FindWindowEx(s.Cover.Handle, IntPtr.Zero, null, null);
-            s.SeenAt = 0; s.LaunchedAt = now;
-            s.Next = Launch("/p " + s.Cover.Handle.ToInt64(), look, true); s.NextArt = lastArt;
+            s.SeenAt = 0; s.LaunchedAt = now; if (maze) s.NextTurn = new Turn(s.Current == null);
+            if (s.Current != null) s.NextCover = CoverBehind(s);
+            s.Next = Launch("/p " + (s.NextCover ?? s.Cover).Handle.ToInt64(), look, true, s.NextTurn); s.NextArt = lastArt;
             if (log != null)
             {
                 string all = ""; foreach (var v in look.Values) all += " " + v.Key + "=" + v.Value;
@@ -329,7 +377,7 @@ static partial class Program
     static readonly List<Process> children = new List<Process>();
     static string original, lastArt;
 
-    static Process Launch(string args, Look look, bool art)
+    static Process Launch(string args, Look look, bool art, Turn turn = null)
     {
         lastArt = null;
         var si = new ProcessStartInfo(original, args) { UseShellExecute = false };
@@ -341,6 +389,7 @@ static partial class Program
         {
             string folder = lastArt = art ? StartArt(look.Wall) : null;
             if (folder != null) si.EnvironmentVariables["MAZE_ART"] = folder;
+            if (turn != null) si.EnvironmentVariables["MAZE_TURN"] = turn.Name;
             int pace = Math.Max(10, Math.Min(100, Options.MazePace)), steps = (int)Math.Round(18.0 * pace / Math.Max(1, Options.MazeWalk));
             si.EnvironmentVariables["MAZE_TUNE"] = Math.Max(4, Math.Min(200, steps)) + "," + pace + "," + (Options.TextKind == 2 ? 1 : 0);
         }
@@ -418,10 +467,11 @@ static partial class Program
 
     class Cover : Form
     {
-        readonly Rectangle area;
+        public readonly Rectangle Area; public bool Quiet;
+        protected override bool ShowWithoutActivation { get { return Quiet; } }
         public Cover(Rectangle r)
         {
-            area = r;
+            Area = r;
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -430,7 +480,7 @@ static partial class Program
             TopMost = true;
             Bounds = r;
         }
-        protected override void OnShown(EventArgs e) { base.OnShown(e); Bounds = area; }
+        protected override void OnShown(EventArgs e) { base.OnShown(e); Bounds = Area; }
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == 0x02E0) return; // ignore DPI-change resizing
@@ -507,12 +557,14 @@ static partial class Program
             if (random && testKinds == null) kind = Options.KindFor(s.DeviceName) ?? kind;
             bool truePixels = random && kind == "flower"; // this window alone works in real pixels
             IntPtr before = truePixels ? SetThreadDpiAwarenessContext(new IntPtr(-4)) : IntPtr.Zero;
-            var c = new Cover(truePixels ? RealBounds(s) : s.Bounds);
+            var area = truePixels ? RealBounds(s) : s.Bounds;
+            if (test) { var w = Screen.PrimaryScreen.WorkingArea; area = new Rectangle(w.Right - 330 * (covers.Count + 1), w.Bottom - 190, 320, 180); } // tests never take over the screen: small windows in the corner
+            var c = new Cover(area) { Quiet = test };
             c.FormClosed += delegate { Application.ExitThread(); };
             covers.Add(c);
             c.Show();
             if (truePixels) SetThreadDpiAwarenessContext(before);
-            if (kind != "black") scenes.Add(new Scene { Cover = c, Kind = kind, Screen = covers.Count });
+            if (kind != "black") scenes.Add(new Scene { Cover = c, TruePixels = truePixels, Kind = kind, Screen = covers.Count });
         }
         if (!test) Cursor.Hide();
         int shot = 0;
@@ -538,6 +590,7 @@ static partial class Program
                 shot++;
                 if (done) { timer.Stop(); Application.ExitThread(); } // even if the picture fails, as it does while the PC is locked
                 IntPtr oldContext = SetThreadDpiAwarenessContext(new IntPtr(-4)); // measure in real pixels
+                foreach (var sc in scenes) covers[sc.Screen - 1] = sc.Cover;
                 for (int i = 0; i < covers.Count; i++)
                 {
                     RECT r; GetWindowRect(covers[i].Handle, out r);
@@ -545,7 +598,7 @@ static partial class Program
                     using (var bmp = new Bitmap(b.Width, b.Height))
                     {
                         using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(b.Location, Point.Empty, b.Size);
-                        using (var small = new Bitmap(bmp, b.Width / 4, b.Height / 4))
+                        using (var small = new Bitmap(bmp))
                             small.Save(Path.Combine(folder, "shot" + shot + "_screen" + (i + 1) + "_" + b.Width + "x" + b.Height + ".png"), ImageFormat.Png);
                     }
                 }
