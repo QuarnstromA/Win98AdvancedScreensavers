@@ -1,9 +1,9 @@
 # Windows 98 Advanced Screensavers
 
-The classic 3D Pipes, 3D Maze and FlowerBox on every monitor at once, plus "Random", which picks one per monitor.
+The classic 3D Pipes, 3D Maze and FlowerBox on every monitor at once, plus "Windows 98 Advanced", which picks one per monitor.
 
-**To install:** run `installer\Windows 98 Advanced Screensavers Setup.exe` (64-bit Windows). Then pick one of the
-"... on every screen" entries in Windows' Screen Saver Settings. Its **Settings** button opens all the options.
+**To install:** run `installer\Windows 98 Advanced Screensavers Setup.exe` (64-bit Windows). Then pick
+"Windows 98 Advanced" or one of the "... on every screen" entries in Windows' Screen Saver Settings. Its **Settings** button opens all the options.
 
 ## Folders
 

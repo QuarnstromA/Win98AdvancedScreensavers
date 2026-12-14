@@ -20,17 +20,18 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Windows 98 Advanced Screensavers Setup")]
 [assembly: AssemblyProduct("Windows 98 Advanced Screensavers")]
-[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 static class Setup
 {
-    const string Product = "Windows 98 Advanced Screensavers", FolderName = "windows98AdvancedScreensavers", Version = "1.2.1";
+    const string Product = "Windows 98 Advanced Screensavers", FolderName = "windows98AdvancedScreensavers", Version = "1.3";
 #if UNINSTALL
     const bool Removing = true;
 #else
     const bool Removing = false;
 #endif
-    static readonly string[] Savers = { "Pipes", "Maze", "FlowerBox", "Random" };
+    static readonly string[] Savers = { "Windows 98 Advanced", "Pipes on every screen", "Maze on every screen", "FlowerBox on every screen" };
+    const string OldName = "Random on every screen.scr"; // what "Windows 98 Advanced" was called up to version 1.2.1
     static readonly string[] PictureFolders = { "Walls", "Floors", "Cielings", "Creatures", "Pipes" };
     static string sys = Environment.SystemDirectory, pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     static RegistryKey hive = Registry.LocalMachine;
@@ -54,7 +55,7 @@ static class Setup
         }
         if (mode == "/install" || mode == "/uninstall")
         {
-            try { if (mode == "/install") Install(); else Uninstall(); return 0; }
+            try { if (mode == "/install") { Install(); if (!test) FollowRename(); } else Uninstall(); return 0; }
             catch (Exception e)
             {
                 if (test) File.WriteAllText(Path.Combine(a[2], "error.txt"), e.ToString());
@@ -113,6 +114,7 @@ static class Setup
             acl.AddAccessRule(new FileSystemAccessRule(Users, FileSystemRights.Modify, AccessControlType.Allow));
             File.SetAccessControl(text, acl);
         }
+        MakeRoom(Path.Combine(sys, OldName));
         // Where the programs were before there was a setup
         string before = Path.Combine(pf, "Win98Screensaver");
         if (Directory.Exists(before))
@@ -148,7 +150,8 @@ static class Setup
 
     static void Uninstall()
     {
-        foreach (string n in Savers) MakeRoom(Path.Combine(sys, n + " on every screen.scr"));
+        foreach (string n in Savers) MakeRoom(Path.Combine(sys, n + ".scr"));
+        MakeRoom(Path.Combine(sys, OldName));
         // Only pictures that came with the setup and are unchanged. Anything added or edited stays.
         if (File.Exists(list)) foreach (string l in File.ReadAllLines(list))
         {
@@ -166,6 +169,23 @@ static class Setup
         Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
             "/d /c \"for /l %i in (1,1,30) do @if exist \"" + me + "\" (ping -n 2 127.0.0.1 >nul & del /q \"" + me + "\" 2>nul) & rmdir \"" + program + "\" 2>nul & rmdir \"" + root + "\" 2>nul\"")
             { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory });
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetShortPathName(string path, System.Text.StringBuilder to, int size);
+    // If the renamed one was the chosen screensaver, choose it under its new name. Windows stores the short form of the path.
+    static void FollowRename()
+    {
+        try
+        {
+            using (var k = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop", true))
+            {
+                string s = k.GetValue("SCRNSAVE.EXE") as string; if (string.IsNullOrEmpty(s) || File.Exists(s)) return;
+                string n = Path.GetFileName(s); if (!n.Equals(OldName, StringComparison.OrdinalIgnoreCase) && !n.StartsWith("RANDOM~", StringComparison.OrdinalIgnoreCase)) return;
+                string now = Path.Combine(Environment.SystemDirectory, Savers[0] + ".scr"); var b = new System.Text.StringBuilder(300);
+                if (File.Exists(now)) k.SetValue("SCRNSAVE.EXE", GetShortPathName(now, b, 300) > 0 ? b.ToString() : now);
+            }
+        }
+        catch { }
     }
 
     // What belongs to the person rather than the PC: their chosen screensaver, if it was one of these, and temporary pictures.
@@ -214,8 +234,8 @@ static class Setup
             AcceptButton = go; CancelButton = cancel;
             title.Text = Removing ? "Uninstall the screensavers?" : "Welcome to " + Product;
             text.Text = Removing
-                ? "This removes Pipes, Maze, FlowerBox and Random, and the pictures that came with them.\n\nPictures you added or changed yourself are left where they are:\n" + root
-                : "This installs four screensavers that run on every monitor:\n\n    Pipes, Maze, FlowerBox and Random\n\nTheir pictures go in this folder. Add your own to it at any time:\n\n" + root + "\n\nWindows will ask for permission when you click Install.";
+                ? "This removes Windows 98 Advanced, Pipes, Maze and FlowerBox, and the pictures that came with them.\n\nPictures you added or changed yourself are left where they are:\n" + root
+                : "This installs four screensavers that run on every monitor:\n\n    Windows 98 Advanced (a mix), Pipes, Maze and FlowerBox\n\nTheir pictures go in this folder. Add your own to it at any time:\n\n" + root + "\n\nWindows will ask for permission when you click Install.";
             bar.BringToFront(); ResumeLayout(false); FitDisplay();
         }
 
@@ -249,7 +269,7 @@ static class Setup
                 if (!p.HasExited) return;
                 t.Stop(); bar.Visible = false;
                 bool ok = p.ExitCode == 0;
-                if (ok && Removing) TidyUser();
+                if (ok && Removing) TidyUser(); else if (ok) FollowRename();
                 Finished(ok);
             };
             t.Start();
@@ -262,7 +282,7 @@ static class Setup
             title.Text = ok ? "All done" : "It did not finish";
             text.Text = !ok ? "The message before this one says why. You can run this again."
                 : Removing ? "The screensavers have been removed."
-                : "Pick one of these in the screensaver settings:\n\n    Pipes on every screen\n    Maze on every screen\n    FlowerBox on every screen\n    Random on every screen\n\nTo uninstall, use Installed apps in Windows Settings.";
+                : "Pick one of these in the screensaver settings:\n\n    Windows 98 Advanced (a mix of the three below)\n    Pipes on every screen\n    Maze on every screen\n    FlowerBox on every screen\n\nTo uninstall, use Installed apps in Windows Settings.";
         }
 
         // Test: saves what the first and last page look like.

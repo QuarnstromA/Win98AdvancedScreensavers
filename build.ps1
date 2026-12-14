@@ -9,8 +9,9 @@ $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $null = New-Item -ItemType Directory -Force $out, "$root\installer"
 $forms = '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll'
 
-foreach ($n in 'FlowerBox','Pipes','Maze','Random') {
-    & $csc /nologo /target:winexe /platform:x64 /optimize "/out:$out\$n on every screen.scr" $forms "$src\EveryScreen.cs" "$src\MazeArt.cs" "$src\Settings.cs" "$src\PipeMotion.cs"
+$savers = 'Windows 98 Advanced', 'Pipes on every screen', 'Maze on every screen', 'FlowerBox on every screen' # the names in Windows' list
+foreach ($n in $savers) {
+    & $csc /nologo /target:winexe /platform:x64 /optimize "/out:$out\$n.scr" $forms "$src\EveryScreen.cs" "$src\MazeArt.cs" "$src\Settings.cs" "$src\PipeMotion.cs"
     if ($LASTEXITCODE) { throw "compile failed: $n" }
 }
 if ($Quick) { return }
@@ -28,7 +29,7 @@ $common = @('/nologo','/nowarn:0429','/target:winexe','/platform:x64','/optimize
 & $csc $common /define:UNINSTALL "/out:$work\Uninstall.exe" "$src\Setup.cs"; if ($LASTEXITCODE) { throw 'uninstaller failed to compile' }
 $zip = [IO.Compression.ZipFile]::Open("$work\payload.zip", 'Create')
 function Add-File($from, $as) { $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $from, $as, 'Optimal') }
-foreach ($n in 'Pipes','Maze','FlowerBox','Random') { Add-File "$out\$n on every screen.scr" "System32/$n on every screen.scr" }
+foreach ($n in $savers) { Add-File "$out\$n.scr" "System32/$n.scr" }
 foreach ($n in 'EveryScreenMaze.exe','MAZEPICS.dll','EveryScreenPipes.exe','PIPX.dll','EveryScreenFlowerBox.exe') { Add-File "$out\$n" "Program/$n" }
 Add-File "$work\Uninstall.exe" 'Program/Uninstall.exe'
 $count = 0
