@@ -1,5 +1,5 @@
 // Everything that can be customized, and the settings window that does it.
-// Stored in HKEY_CURRENT_USER\Software\windows98AdvancedScreensavers; only values that differ from the defaults are written.
+// Stored in HKEY_CURRENT_USER\Software\Win98AdvancedScreensavers; only values that differ from the defaults are written.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -33,7 +33,7 @@ static partial class Program
         // Where things are. Empty = the usual place.
         public static string WallFolder = "", FloorFolder = "", CeilingFolder = "", CreatureFolder = "", PipeFolder = "", PhotoFolder = "", TextFile = "";
 
-        public const string Key = @"Software\windows98AdvancedScreensavers";
+        public const string Key = @"Software\Win98AdvancedScreensavers", KeyBefore = @"Software\windows98AdvancedScreensavers"; // the name until version 1.9
         static readonly Dictionary<string, object> defaults = new Dictionary<string, object>();
         static FieldInfo[] All { get { return Array.FindAll(typeof(Options).GetFields(BindingFlags.Public | BindingFlags.Static), f => !f.IsLiteral); } }
         public static FieldInfo Field(string n) { return typeof(Options).GetField(n); }
@@ -67,10 +67,34 @@ static partial class Program
 
         public static void Reset() { foreach (var f in All) f.SetValue(null, defaults[f.Name]); }
 
+        // Settings saved under the old name move to the new one, once. Paths into the old program folder follow it.
+        static void Rename()
+        {
+            try
+            {
+                using (var old = Registry.CurrentUser.OpenSubKey(KeyBefore))
+                {
+                    if (old == null) return;
+                    string was = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(MazeFolder), "windows98AdvancedScreensavers");
+                    using (var k = Registry.CurrentUser.CreateSubKey(Key))
+                        foreach (string n in old.GetValueNames())
+                        {
+                            if (k.GetValue(n) != null) continue;
+                            object v = old.GetValue(n); string s = v as string;
+                            if (s != null && (s + "\\").StartsWith(was + "\\", StringComparison.OrdinalIgnoreCase)) v = MazeFolder + s.Substring(was.Length);
+                            k.SetValue(n, v);
+                        }
+                }
+                Registry.CurrentUser.DeleteSubKeyTree(KeyBefore, false);
+            }
+            catch { } // tried again next time
+        }
+
         // The Preview button tries settings out under their own name, without saving them.
         public static void Load()
         {
             foreach (var f in All) defaults[f.Name] = f.GetValue(null);
+            Rename();
             string preview = Environment.GetEnvironmentVariable("EVERYSCREEN_PREVIEW");
             try
             {

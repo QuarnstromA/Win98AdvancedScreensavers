@@ -2,8 +2,8 @@
 // The window runs as the normal user. Only the file work runs with administrator rights, in a second copy
 // started with /install or /uninstall. "/root <folder>" after that does it inside a test folder instead.
 //   System32                                         the four .scr files, where Windows looks for screensavers
-//   Program Files\windows98AdvancedScreensavers      pictures and floating text (anyone on the PC can change these)
-//   Program Files\windows98AdvancedScreensavers\Program      the old programs, their helpers, Uninstall.exe
+//   Program Files\Win98AdvancedScreensavers              pictures and floating text (anyone on the PC can change these)
+//   Program Files\Win98AdvancedScreensavers\Program      the old programs, their helpers, Uninstall.exe
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -20,11 +20,11 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Windows 98 Advanced Screensavers Setup")]
 [assembly: AssemblyProduct("Windows 98 Advanced Screensavers")]
-[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyVersion("1.10.0.0")]
 
 static class Setup
 {
-    const string Product = "Windows 98 Advanced Screensavers", FolderName = "windows98AdvancedScreensavers", Version = "1.9";
+    const string Product = "Windows 98 Advanced Screensavers", FolderName = "Win98AdvancedScreensavers", FolderBefore = "windows98AdvancedScreensavers", Version = "1.10";
 #if UNINSTALL
     const bool Removing = true;
 #else
@@ -35,7 +35,7 @@ static class Setup
     static readonly string[] PictureFolders = { "Walls", "Floors", "Cielings", "Creatures", "Pipes" };
     static string sys = Environment.SystemDirectory, pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     static RegistryKey hive = Registry.LocalMachine;
-    static string uninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + FolderName;
+    static string uninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + FolderName, uninstallKeyBefore = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + FolderBefore;
     static string root { get { return Path.Combine(pf, FolderName); } }
     static string program { get { return Path.Combine(root, "Program"); } }
     static string list { get { return Path.Combine(program, "installed.txt"); } } // "hash|file" for each picture we put there
@@ -51,7 +51,7 @@ static class Setup
         if (test)
         {
             sys = Path.Combine(a[2], "System32"); pf = Path.Combine(a[2], "Program Files"); Directory.CreateDirectory(sys);
-            hive = Registry.CurrentUser; uninstallKey = @"Software\Win98SetupTest";
+            hive = Registry.CurrentUser; uninstallKey = @"Software\Win98SetupTest"; uninstallKeyBefore = @"Software\Win98SetupTestBefore";
         }
         if (mode == "/install" || mode == "/uninstall")
         {
@@ -87,8 +87,12 @@ static class Setup
 
     static void Install()
     {
+        // Up to version 1.9 the folder had another name. It moves as a whole, with everything people added to it.
+        string before = Path.Combine(pf, FolderBefore);
+        if (Directory.Exists(before) && !Directory.Exists(root)) try { Directory.Move(before, root); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         Directory.CreateDirectory(program);
         foreach (string f in PictureFolders) LetUsersChange(Directory.CreateDirectory(Path.Combine(root, f)));
+        if (Directory.Exists(before)) MoveOver(before); // something in it is open
         var mine = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (File.Exists(list)) foreach (string l in File.ReadAllLines(list)) { int b = l.IndexOf('|'); if (b > 0) mine[l.Substring(b + 1)] = l.Substring(0, b); }
         using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
@@ -116,12 +120,13 @@ static class Setup
         }
         foreach (string n in OldSavers) MakeRoom(Path.Combine(sys, n));
         // Where the programs were before there was a setup
-        string before = Path.Combine(pf, "Win98Screensaver");
+        before = Path.Combine(pf, "Win98Screensaver");
         if (Directory.Exists(before))
         {
             foreach (string f in new[] { "EveryScreenMaze.exe", "MAZEPICS.dll", "EveryScreenPipes.exe", "PIPX.dll" }) try { File.Delete(Path.Combine(before, f)); } catch { }
             RemoveIfEmpty(before);
         }
+        hive.DeleteSubKey(uninstallKeyBefore, false);
         long size = 0; foreach (string f in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) size += new FileInfo(f).Length;
         using (var k = hive.CreateSubKey(uninstallKey))
         {
@@ -131,6 +136,24 @@ static class Setup
             k.SetValue("DisplayIcon", Path.Combine(program, "Uninstall.exe"));
             k.SetValue("EstimatedSize", (int)(size / 1024)); k.SetValue("NoModify", 1); k.SetValue("NoRepair", 1);
         }
+    }
+
+    // File by file. A picture that is already in the new folder with other content stays in the old one.
+    static void MoveOver(string before)
+    {
+        string old = Path.Combine(before, "Program");
+        if (File.Exists(Path.Combine(old, "installed.txt")) && !File.Exists(list)) File.Copy(Path.Combine(old, "installed.txt"), list);
+        foreach (string f in Directory.GetFiles(before, "*", SearchOption.AllDirectories))
+        {
+            if (!f.StartsWith(old + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                string to = Path.Combine(root, f.Substring(before.Length + 1));
+                if (!File.Exists(to)) { Directory.CreateDirectory(Path.GetDirectoryName(to)); File.Copy(f, to); } else if (Hash(to) != Hash(f)) continue;
+            }
+            MakeRoomQuietly(f);
+        }
+        var folders = new List<string>(Directory.GetDirectories(before, "*", SearchOption.AllDirectories)); folders.Sort((x, y) => y.Length - x.Length); folders.Add(before);
+        foreach (string d in folders) try { Directory.Delete(d); } catch { MoveFileEx(d, null, 4); } // only goes if it is empty
     }
 
     static SecurityIdentifier Users { get { return new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null); } }
@@ -185,7 +208,7 @@ static class Setup
                 if (was == null) return;
                 string now = Path.Combine(Environment.SystemDirectory, Saver); var b = new System.Text.StringBuilder(300);
                 if (File.Exists(now)) k.SetValue("SCRNSAVE.EXE", GetShortPathName(now, b, 300) > 0 ? b.ToString() : now);
-                if (was != OldSavers[0]) using (var o = Registry.CurrentUser.CreateSubKey(@"Software\windows98AdvancedScreensavers"))
+                if (was != OldSavers[0]) using (var o = Registry.CurrentUser.CreateSubKey(@"Software\" + FolderName))
                     foreach (string x in new[] { "Pipes", "Maze", "Flower" }) if (!was.StartsWith(x)) o.SetValue("Use" + x, 0);
             }
         }
@@ -202,7 +225,7 @@ static class Setup
                 string s = k.GetValue("SCRNSAVE.EXE") as string;
                 if (!string.IsNullOrEmpty(s) && !File.Exists(s)) k.DeleteValue("SCRNSAVE.EXE", false);
             }
-            Registry.CurrentUser.DeleteSubKeyTree(@"Software\windows98AdvancedScreensavers", false);
+            foreach (string n in new[] { FolderName, FolderBefore }) Registry.CurrentUser.DeleteSubKeyTree(@"Software\" + n, false);
             foreach (string d in new[] { "EveryScreenMaze", "EveryScreenMazeArt" }) { string f = Path.Combine(Path.GetTempPath(), d); if (Directory.Exists(f)) Directory.Delete(f, true); }
         }
         catch { }

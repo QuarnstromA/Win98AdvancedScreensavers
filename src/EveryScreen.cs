@@ -49,7 +49,7 @@ static partial class Program
     [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr j, IntPtr p);
 
     // Drop any .bmp, .png, .jpg or .gif into these folders and it joins the random pick.
-    static readonly string MazeFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "windows98AdvancedScreensavers");
+    static readonly string MazeFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Win98AdvancedScreensavers");
     static bool maze;
     static readonly Dictionary<string, string> lastPick = new Dictionary<string, string>();
 
