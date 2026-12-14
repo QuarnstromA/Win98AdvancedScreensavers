@@ -20,11 +20,11 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Windows 98 Advanced Screensavers Setup")]
 [assembly: AssemblyProduct("Windows 98 Advanced Screensavers")]
-[assembly: AssemblyVersion("1.10.0.0")]
+[assembly: AssemblyVersion("1.11.0.0")]
 
 static class Setup
 {
-    const string Product = "Windows 98 Advanced Screensavers", FolderName = "Win98AdvancedScreensavers", FolderBefore = "windows98AdvancedScreensavers", Version = "1.10";
+    const string Product = "Windows 98 Advanced Screensavers", FolderName = "Win98AdvancedScreensavers", FolderBefore = "windows98AdvancedScreensavers", Version = "1.11";
 #if UNINSTALL
     const bool Removing = true;
 #else

@@ -8,13 +8,13 @@ src="$(cd "$(dirname "$0")" && pwd)"
 out="${1:-$src}"
 work="$out/build.tmp"; rm -rf "$work"; mkdir "$work"
 trap 'rm -rf "$work"' EXIT
-cp "$src/PipePics.c" "$work/m.c"; cp "$src/OwnSettings.h" "$work/"
+cp "$src/PipePics.c" "$work/m.c"; cp "$src/OwnSettings.h" "$src/Smooth.h" "$work/"
 cp "$src/../originals/sspipes.scr" "$work/p.exe"; chmod u+w "$work/p.exe"
 cd "$work"
 # The addresses in PipePics.c are only right for this exact sspipes.scr
 echo "664b4b1da036eb36b13a3bce2fd572e37127223cbf6796adde12cbfb3af0d893 *p.exe" | sha256sum -c --quiet
-gcc -m32 -O2 -Wall -Wno-unused -ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -fno-ident -c m.c -o m.o
-printf 'LIBRARY kernel32.dll\nEXPORTS\nGetEnvironmentVariableW@12\nVirtualProtect@16\nMultiByteToWideChar@24\nWideCharToMultiByte@32\nGetModuleHandleA@4\nCreateFileW@28\nReadFile@20\nCloseHandle@4\nGetFileSize@8\nVirtualAlloc@16\nVirtualFree@12\nGetTickCount@0\nGetProcAddress@8\n' > i.def
+gcc -m32 -O2 -Wall -Wno-unused -ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -fno-ident $EXTRA -c m.c -o m.o
+printf 'LIBRARY kernel32.dll\nEXPORTS\nGetEnvironmentVariableW@12\nVirtualProtect@16\nMultiByteToWideChar@24\nWideCharToMultiByte@32\nGetModuleHandleA@4\nCreateFileW@28\nReadFile@20\nCloseHandle@4\nGetFileSize@8\nVirtualAlloc@16\nVirtualFree@12\nGetTickCount@0\nSleep@4\nLoadLibraryA@4\nGetCommandLineA@0\nQueryPerformanceCounter@4\nQueryPerformanceFrequency@4\nGetProcAddress@8\n' > i.def
 dlltool -m i386 --as-flags=--32 -k -d i.def -l libk.a
 printf 'LIBRARY PIPX.dll\nEXPORTS\nDirect3DCreate8=d3d8.Direct3DCreate8\n' > e.def
 ld -m i386pe --shared --enable-stdcall-fixup -s -e _DllMain@12 -o PIPX.dll m.o e.def libk.a

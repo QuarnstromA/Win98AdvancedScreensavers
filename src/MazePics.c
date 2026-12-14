@@ -34,6 +34,7 @@ int S VirtualProtect(P, u, u, u *);
 typedef unsigned short W;
 u S GetEnvironmentVariableW(const W *, W *, u);
 #include "OwnSettings.h"
+#include "Smooth.h"
 int __attribute__((cdecl)) wsprintfA(char *, const char *, ...);
 
 #define TEX2D 0x0DE1
@@ -55,8 +56,9 @@ static void (S *rGetI)(u, int *);
 static void (S *rStore)(u, int);
 
 /* ---- walking speed ----
- * Walking one square, or making one turn, takes Maze 18 small steps (so does each creature). Using more and
- * smaller steps slows the walking without showing fewer frames. 26 steps = about 30% slower than 18.
+ * Maze moves everything a fixed bit in every frame, and made 40 frames a second. It now makes as many as the monitor
+ * shows (see Smooth.h), so everything moves by less at a time: "finer" is how many of our frames go into one of Maze's.
+ * Walking one square, or making one turn, took 18 of those (so does each creature). 26 = about 30% slower than 18.
  * The settings window can change these three, through MAZE_TUNE="steps,percent,hide text". */
 static int walkSteps = 26, speedPercent = 75, hideText = 0;
 static void readTuning(void)
@@ -69,8 +71,40 @@ static void readTuning(void)
     if (v[1] >= 10 && v[1] <= 100) speedPercent = v[1];
     hideText = v[2] == 1;
 }
+static double finer = 1;
+#ifndef NATURAL_MS
+#define NATURAL_MS 25
+#endif
+static int whole(double x) { int n = (int)(x + 0.5); return n < 1 ? 1 : n; }
+static void smallSteps(void)
+{
+    /* walls sinking and rising, by 1/40 of their height; turning upside down, 18 times 10 degrees; spinning things */
+    float *sink = (float *)0x1001750, *rise = (float *)0x1001758, *spin = (float *)0x100175c; double *flip = (double *)0x1001738; unsigned char *flips = (unsigned char *)0x1004a3f;
+    int n; u old;
+    if (*(u *)sink != 0x3ccccccd || *(u *)rise != 0xbccccccd || *(u *)spin != 0x3c8efa35 || *flip != -10.0 || *flips != 18) return; /* not the program we know */
+    if (!framesPerSecond) findMonitor();
+    finer = NATURAL_MS * 100.0 / speedPercent * framesPerSecond / 1000;
+    if (finer > 13) finer = 13;
+    if (!VirtualProtect((P)0x1001000, 0x4000, 0x40, &old)) { finer = 1; return; }
+    /* A hair more than needed, or rounding could leave the last step just short of the end */
+    n = whole(40 * finer); *sink = (float)(1.000001 / n); *rise = -*sink;
+    n = whole(18 * finer); if (n > 127) n = 127;
+    *flips = n; *flip = -180.0000001 / n;
+    *spin = (float)(*spin / finer);
+    VirtualProtect((P)0x1001000, 0x4000, old, &old);
+}
+/* Some things spin by whole degrees, so those are counted as before and divided here */
+static void (S *rRotated)(double, double, double, double);
+static void init(void);
+void S my_glRotated(double angle, double x, double y, double z)
+{
+    init();
+    rRotated((u)__builtin_return_address(0) == 0x1002c04u ? angle / finer : angle, x, y, z);
+}
+
 static void slowWalking(void)
 {
+    int n = whole(walkSteps * finer);
     /* forward, curve, left, right and turn-round amounts per step, then the two step counts in the code */
     static float *const amount[5] = { (float *)0x10017b4, (float *)0x10017b8, (float *)0x10017bc, (float *)0x10017c0, (float *)0x10017b0 };
     static const u was[5] = { 0x3d638e39, 0x3ce38e39, 0xbdb2b8c3, 0x3db2b8c3, 0x3e32b8c3 };
@@ -79,8 +113,8 @@ static void slowWalking(void)
     for (i = 0; i < 5; i++) if (*(u *)amount[i] != was[i]) return; /* not the program we know: leave it alone */
     if (*steps[0] != 18 || *steps[1] != 18) return;
     if (!VirtualProtect((P)0x1001000, 0x5000, 0x40, &old)) return;
-    for (i = 0; i < 5; i++) *amount[i] = *amount[i] * 18.0f / walkSteps;
-    *steps[0] = *steps[1] = walkSteps;
+    for (i = 0; i < 5; i++) *amount[i] = *amount[i] * 18.0f / n;
+    *steps[0] = *steps[1] = n;
     VirtualProtect((P)0x1001000, 0x5000, old, &old);
 }
 
@@ -88,11 +122,12 @@ static void init(void)
 {
     if (gl) return;
     readTuning();
+    smallSteps();
     slowWalking();
     gl = LoadLibraryA("opengl32.dll");
 #define G(v, n) *(P *)&v = GetProcAddress(gl, n)
     G(rTexImage, "glTexImage2D"); G(rBind, "glBindTexture"); G(rBegin, "glBegin"); G(rEnd, "glEnd");
-    G(rV3, "glVertex3f"); G(rT2, "glTexCoord2f"); G(rT2d, "glTexCoord2d"); G(rGen, "glGenTextures");
+    G(rRotated, "glRotated"); G(rV3, "glVertex3f"); G(rT2, "glTexCoord2f"); G(rT2d, "glTexCoord2d"); G(rGen, "glGenTextures");
     G(rParam, "glTexParameteri"); G(rGetF, "glGetFloatv"); G(rGetI, "glGetIntegerv"); G(rStore, "glPixelStorei");
     {
         u n = GetEnvironmentVariableA("MAZE_ART", dir, 360);
@@ -359,10 +394,6 @@ void S my_glEnd(void)
 /* ---- speed ----
  * Maze moves everything one fixed step per frame, so the time between frames sets its speed. Left alone a
  * frame takes about NATURAL_MS, unevenly. Here each one is held until its turn, evenly, at speedPercent. */
-#ifndef NATURAL_MS
-#define NATURAL_MS 25
-#endif
-#define FRAME_US (NATURAL_MS * 1000 * 100 / speedPercent)
 #define FROM_FRAME_END 0x10045ebu
 
 /* ---- one maze, then the next ----
@@ -403,27 +434,25 @@ static void takeTurns(void)
 void S begin2(u m);
 void S my_glFlush(void)
 {
-    static void (S *rFlush)(void);
-    static u (S *clock)(void);
-    static u due, part; /* when the next frame may appear: milliseconds, and thousandths of one */
+    static void (S *rFlush)(void); static P (S *currentDC)(void), (S *windowOf)(P); static int (S *post)(P, u, u, u); static u (S *waiting)(u);
     init();
     if (!rFlush) {
-        P mm = LoadLibraryA("winmm.dll");
-        u (S *finer)(u) = 0;
-        *(P *)&rFlush = GetProcAddress(gl, "glFlush");
-        if (mm) { *(P *)&finer = GetProcAddress(mm, "timeBeginPeriod"); *(P *)&clock = GetProcAddress(mm, "timeGetTime"); }
-        if (finer) finer(1); /* lets Sleep wake on time; ends with the program */
+        P user = LoadLibraryA("user32.dll"), (S *more)(const char *) = 0; int (S *interval)(int) = 0;
+        *(P *)&rFlush = GetProcAddress(gl, "glFlush"); *(P *)&currentDC = GetProcAddress(gl, "wglGetCurrentDC"); *(P *)&more = GetProcAddress(gl, "wglGetProcAddress");
+        if (user) { *(P *)&windowOf = GetProcAddress(user, "WindowFromDC"); *(P *)&post = GetProcAddress(user, "PostMessageA"); *(P *)&waiting = GetProcAddress(user, "GetQueueStatus"); }
+        if (more) *(P *)&interval = more("wglSwapIntervalEXT");
+        if (interval) interval(0); /* we do the waiting */
     }
     rFlush();
-    if ((u)__builtin_return_address(0) == FROM_FRAME_END) takeTurns();
-    if (speedPercent < 100 && clock && (u)__builtin_return_address(0) == FROM_FRAME_END) {
-        u now = clock();
-        int left = (int)(due - now);
-        if (left > 0 && left <= 200) Sleep(left);
-        else if (left < -10 || left > 200) { due = now; part = 0; } /* first frame, or fell behind: start afresh */
-        part += FRAME_US; due += part / 1000; part %= 1000;
+    if ((u)__builtin_return_address(0) == FROM_FRAME_END) {
+        P w = windowOf && post ? windowOf(currentDC()) : 0;
+        takeTurns();
+        nextFrame();
+        /* Maze draws when its timer rings, at most 64 times a second. Ring it now, unless the mouse, the keyboard or a
+         * repaint is waiting: those only get their turn when nothing else is. */
+        if (w && waiting && !(waiting(0x27) >> 16 & 0x27)) post(w, 0x113, 1, 0);
     }
-    note("frame", (int)(*(float *)0x1022fe8 * 10000), 0, clock ? (int)clock() : 0, (int)(*(float *)0x1022fe0 * 10000), (int)(*(float *)0x1022fe4 * 10000)); /* where we stand */
+    note("frame", (int)(*(float *)0x1022fe8 * 10000), 0, (int)GetTickCount(), (int)(*(float *)0x1022fe0 * 10000), (int)(*(float *)0x1022fe4 * 10000)); /* where we stand */
 }
 
 int S DllMain(P h, u reason, P x) { if (reason == 1) useOwnSettings(); return 1; }

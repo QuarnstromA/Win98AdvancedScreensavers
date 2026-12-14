@@ -8,7 +8,8 @@
  * A moving picture is listed as "still picture*moving file" (made by PipeMotion.cs). Pipes paints every piece
  * of pipe once and leaves it on the screen, so the pieces with a moving picture are remembered here and painted
  * over themselves whenever that picture changes.
- * Without that list, or with solid pipes, Pipes looks the way it always did.
+ * Without that list, or with solid pipes, Pipes keeps its own colors and picture.
+ * Pipes also grows smoothly: see "growing" below.
  * Built by build-pipepics.sh.
  */
 #define S __attribute__((stdcall))
@@ -24,9 +25,11 @@ int S CloseHandle(P);
 u S GetFileSize(P, u *);
 P S VirtualAlloc(P, u, u, u);
 int S VirtualFree(P, u, u);
-u S GetTickCount(void);
+int S QueryPerformanceCounter(long long *);
+int S QueryPerformanceFrequency(long long *);
 P S GetProcAddress(P, const char *);
 #include "OwnSettings.h"
+#include "Smooth.h"
 
 /* The loader already inside Pipes, called the way Pipes itself calls it */
 typedef int (S *Loader)(P dev, const W *file, u w, u h, u levels, u usage, u format, u pool, u filter, u mipFilter, u key, P info, P palette, P *out);
@@ -39,7 +42,7 @@ typedef int (S *SetTexture)(P dev, u stage, P tex);
 #define MAXPIPE 64
 static W list[16384];
 static const W *file[MAXPIC], *moving[MAXPIC];
-static P tex[MAXPIC], device;
+static P tex[MAXPIC], device, painted; /* painted: the picture on the pipe being drawn */
 static int nFiles = -1, turn;
 static struct { P pipe; int pic, moves; } owner[MAXPIPE];
 static int nextOwner;
@@ -130,7 +133,150 @@ static Motion *movingPicture(int i)
     return ok ? m : 0;
 }
 
-static int S myClear(P d, u n, P rects, u flags, u color, float z, u stencil) { nPieces = 0; return realClear(d, n, rects, flags, color, z, stencil); }
+static void remember(const float *at, const u *looks, P v, u size, u type, u start, u count, Motion *m)
+{
+    Piece *p;
+    if (!m || !v || nPieces >= MAXPIECE) return;
+    p = &piece[nPieces++];
+    copy(p->world, at, 16); copy(p->material, looks, 17);
+    p->vertices = v; p->stride = size; p->type = type; p->start = start; p->count = count; p->m = m;
+}
+
+/* ---- growing ----
+ * Pipes adds a whole section to every pipe at once and then waits, 5 to 95 ms depending on the speed. Here the
+ * sections of one such step are kept back, and painted a bit further at every frame until the next step. Nothing
+ * on the screen is ever wiped, so painting a longer bit over a shorter one is enough.
+ * Everything Pipes draws is one of three shapes, recognized by its points:
+ *   tube   starts at 0 and runs along z. Cut off by a plane that moves along with the end.
+ *   elbow  ends at 0, heading along z. Cut off by a plane that turns around the inside of the bend.
+ *   ball   around its middle. Swells up. */
+enum { TUBE, ELBOW, BALL };
+typedef struct { P vertices; int kind; float from, length, middle[3], in[3]; } Shape;
+typedef struct { float world[16]; u material[17]; P vertices, tex; u stride, type, start, count; Motion *m; Shape shape; float begin; int done; } Part;
+#define MAXPART 64
+#define MAXSHAPE 32
+static Part part[MAXPART]; static int nParts;
+static Shape shapes[MAXSHAPE]; static int nShapes;
+static int stepping;           /* Pipes is adding sections right now */
+static float run;              /* length so far of the pipe being added to */
+static double stepAt, pace;    /* when the last step was, and the usual time between steps, in ms */
+static int canCut = -1;
+
+static double msNow(void)
+{
+    static long long perSecond; long long t;
+    if (!perSecond) QueryPerformanceFrequency(&perSecond);
+    QueryPerformanceCounter(&t);
+    return (double)t * 1000.0 / (double)perSecond;
+}
+
+static int shapeOf(P d, P v, u size, u start, u count, Shape *out)
+{
+    const unsigned char *p; float lo[3], hi[3], r, eps; int i, k, n = count * 3, side[4] = { 0, 0, 0, 0 }, best = 0; Shape *s;
+    for (i = 0; i < nShapes; i++) if (shapes[i].vertices == v) { *out = shapes[i]; return 1; }
+    if (start || size < 12 || n < 3) return 0;
+    if ((*(int (S ***)(P, u, u, const unsigned char **, u))v)[11](v, 0, 0, &p, 0x10) < 0) return 0; /* to read */
+    for (k = 0; k < 3; k++) lo[k] = hi[k] = ((const float *)p)[k];
+    for (i = 1; i < n; i++) for (k = 0; k < 3; k++) { float x = ((const float *)(p + i * size))[k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
+    r = (hi[0] - lo[0]) / 2; eps = r * 0.02f; s = out;
+    s->vertices = v; s->from = lo[2]; s->length = hi[2] - lo[2];
+    for (k = 0; k < 3; k++) { s->middle[k] = (lo[k] + hi[k]) / 2; s->in[k] = 0; }
+    if (lo[2] > -eps && hi[2] > eps) s->kind = TUBE;
+    else if (hi[2] < eps && lo[2] < -eps) {
+        /* the side with the most points on it is the open end where the pipe comes in */
+        for (i = 0; i < n; i++) for (k = 0; k < 2; k++) {
+            float x = ((const float *)(p + i * size))[k];
+            if (x < lo[k] + eps) side[k * 2]++;
+            if (x > hi[k] - eps) side[k * 2 + 1]++;
+        }
+        for (k = 1; k < 4; k++) if (side[k] > side[best]) best = k;
+        s->kind = ELBOW; s->in[best / 2] = best & 1 ? -1 : 1; /* the way it is heading there: away from that side */
+        s->from = r; s->length = 1.5708f * r;
+    } else s->kind = BALL;
+    (*(F1 **)v)[12](v);
+    if (nShapes < MAXSHAPE) shapes[nShapes++] = *s;
+    return 1;
+}
+
+static void sinCos(float a, float *s, float *c) { __asm__("fsincos" : "=t"(*c), "=u"(*s) : "0"(a)); }
+
+/* A direction (w = 0) or a point (w = 1) of a shape, in the scene */
+static void toScene(const float *m, const float *v, float w, float *out)
+{
+    int k; for (k = 0; k < 3; k++) out[k] = v[0] * m[k] + v[1] * m[4 + k] + v[2] * m[8 + k] + w * m[12 + k];
+}
+
+/* Paints the first bit of a part: much = 0 to 1 of it. The caller puts the states back. */
+typedef int (S *F3u)(P, u, u);
+static void paint(P d, Part *p, float much)
+{
+    P *t = *(P **)d; F3u state = t[50]; F3 cut = t[48]; const Shape *s = &p->shape; float m[16]; int k;
+    ((SetTexture)t[61])(d, 0, p->tex);
+    realMaterial(d, (u)p->material); realStream(d, 0, p->vertices, p->stride);
+    copy(m, p->world, 16);
+    if (much >= 1) ; /* as it is */
+    else if (s->kind == BALL) {
+        float size = 0.3f + 0.7f * much, at[3]; toScene(m, s->middle, 1, at);
+        for (k = 0; k < 12; k++) m[k] *= size;
+        for (k = 0; k < 3; k++) m[12 + k] = at[k] - (s->middle[0] * m[k] + s->middle[1] * m[4 + k] + s->middle[2] * m[8 + k]);
+        state(d, 143, 1); /* the light goes by the length of these */
+    } else {
+        float way[3] = { 0, 0, 1 }, at[3] = { 0, 0, 0 }, w[3], q[3], plane[4];
+        if (s->kind == TUBE) at[2] = s->from + s->length * much;
+        else {
+            float sine, cosine; sinCos(1.5708f * much, &sine, &cosine);
+            for (k = 0; k < 3; k++) { way[k] = s->in[k] * cosine; at[k] = -s->in[k] * s->from; } /* the middle of the bend */
+            way[2] = sine;
+        }
+        toScene(m, way, 0, w); toScene(m, at, 1, q);
+        for (k = 0; k < 3; k++) plane[k] = -w[k];
+        plane[3] = w[0] * q[0] + w[1] * q[1] + w[2] * q[2];
+        cut(d, 0, plane); state(d, 152, 1);
+        state(d, 22, 1); /* also paint the inside, or the open end would be see-through */
+    }
+    realTransform(d, 0x100, m);
+    realDraw(d, p->type, p->start, p->count);
+}
+
+/* Paints everything up to where it should be by now. Needs to be between BeginScene and EndScene. */
+static void grow(P d, float much)
+{
+    P *t = *(P **)d; F3u state = t[50]; F3u ask = t[51]; u cull = 3, normal = 0; int i, j, left = 0;
+    if (!nParts) return;
+    ask(d, 22, (u)&cull); ask(d, 143, (u)&normal);
+    for (i = 0; i < nParts; i = j) {
+        float all = 0, at;
+        for (j = i; j < nParts && (j == i || part[j].begin > 0); j++) all = part[j].begin + part[j].shape.length; /* the parts of one pipe */
+        at = all * much;
+        for (; i < j; i++) {
+            Part *p = &part[i]; float f = much >= 1 ? 1 : (at - p->begin) / p->shape.length;
+            if (p->done) continue;
+            if (f < 1) left = 1;
+            if (f <= 0.01f) continue;
+            if (f >= 1) { f = 1; p->done = 1; }
+            state(d, 152, 0); state(d, 22, cull); state(d, 143, normal);
+            paint(d, p, f);
+            if (p->done) remember(p->world, p->material, p->vertices, p->stride, p->type, p->start, p->count, p->m);
+        }
+    }
+    state(d, 152, 0); state(d, 22, cull); state(d, 143, normal);
+    if (!left) nParts = 0;
+}
+
+/* A pipe is about to get a section */
+static void nextPipe(P d)
+{
+    if (!stepping) {
+        double t = msNow(), since = t - stepAt;
+        if (canCut < 0) { u caps[53]; canCut = (*(F2 **)d)[7](d, (u)caps) >= 0 && caps[41] > 0; } /* MaxUserClipPlanes */
+        grow(d, 1); nParts = 0;
+        if (since < 200) pace = pace > 0 ? pace * 0.8 + since * 0.2 : since; /* else it was busy with something else */
+        stepAt = t; stepping = 1;
+    }
+    run = 0;
+}
+
+static int S myClear(P d, u n, P rects, u flags, u color, float z, u stencil) { nPieces = nParts = nShapes = 0; return realClear(d, n, rects, flags, color, z, stencil); }
 static int S myTransform(P d, u which, const void *m) { if (which == 0x100) copy(world, m, 16); return realTransform(d, which, m); }
 static int S myMaterial(P d, const void *m) { copy(material, m, 17); return realMaterial(d, (u)m); }
 static int S myStream(P d, u n, P v, u size) { if (n == 0) { vertices = v; stride = size; } return realStream(d, n, v, size); }
@@ -138,20 +284,25 @@ static int S myStream(P d, u n, P v, u size) { if (n == 0) { vertices = v; strid
 static int fading; /* at the end of a scene Pipes paints dark dots over everything: leave it alone then */
 static int S myDraw(P d, u type, u start, u count)
 {
-    if (type != 4) fading = 1;
+    if (type != 4) { fading = 1; nParts = 0; }
     else {
         if (fading) { fading = 0; nPieces = 0; }
-        if (now && nPieces < MAXPIECE) {
-            Piece *p = &piece[nPieces++];
+        if (stepping && vertices && canCut > 0 && pace > 20 && nParts < MAXPART && shapeOf(d, vertices, stride, start, count, &part[nParts].shape)) {
+            Part *p = &part[nParts++];
             copy(p->world, world, 16); copy(p->material, material, 17);
-            p->vertices = vertices; p->stride = stride; p->type = type; p->start = start; p->count = count; p->m = now;
+            p->vertices = vertices; p->stride = stride; p->type = type; p->start = start; p->count = count; p->m = now; p->tex = painted;
+            p->begin = run; p->done = 0; run += p->shape.length;
+            return 0;
         }
+        remember(world, material, vertices, stride, type, start, count, now);
     }
     return realDraw(d, type, start, count);
 }
 static int S myPresent(P d, P a, P b, P c, P e)
 {
     static u last; u time = GetTickCount(); int i, changed[MAXPIC], any = 0;
+    stepping = 0;
+    if (nParts && (*(F1 **)d)[34](d) >= 0) { double f = (msNow() - stepAt) / pace; grow(d, f < 1 ? (float)f : 1); (*(F1 **)d)[35](d); }
     if (nPieces && !fading && time - last >= REPAINT_MS) {
         last = time;
         for (i = 0; i < MAXPIC; i++) any |= changed[i] = motion[i].tex && advance(&motion[i], time);
@@ -172,15 +323,21 @@ static int S myPresent(P d, P a, P b, P c, P e)
     }
     return realPresent(d, a, b, c, e);
 }
-/* Pipes has one device, so its table of functions can be changed in place. */
+/* Before this (after a display change, or the computer waking up) Pipes throws its shapes away and makes new ones */
+static F2 realReset;
+static void forget(void) { nPieces = nParts = nShapes = 0; vertices = 0; }
+static int S myReset(P d, u how) { forget(); return realReset(d, how); }
+
+/* Pipes has one device, so its table of functions can be changed in place. Windows can put its own functions back,
+ * so this looks every time. */
 static void stepIn(P dev)
 {
-    P *t = *(P **)dev; u old; int i; static int done;
-    for (i = 0; i < nFiles && !moving[i]; i++) ;
-    if (done || i == nFiles || !VirtualProtect(t, 97 * 4, 0x40, &old)) return;
-    done = 1;
-#define STEP(n, real, mine) *(P *)&real = t[n]; t[n] = mine
-    STEP(15, realPresent, myPresent); STEP(36, realClear, myClear); STEP(37, realTransform, myTransform);
+    P *t = *(P **)dev; u old;
+    if (t[14] == myReset && t[15] == myPresent && t[36] == myClear && t[37] == myTransform && t[42] == myMaterial && t[70] == myDraw && t[83] == myStream) return;
+    forget();
+    if (!VirtualProtect(t, 97 * 4, 0x40, &old)) return;
+#define STEP(n, real, mine) if (t[n] != (P)mine) { *(P *)&real = t[n]; t[n] = mine; }
+    STEP(14, realReset, myReset); STEP(15, realPresent, myPresent); STEP(36, realClear, myClear); STEP(37, realTransform, myTransform);
     STEP(42, realMaterial, myMaterial); STEP(70, realDraw, myDraw); STEP(83, realStream, myStream);
     VirtualProtect(t, 97 * 4, old, &old);
 }
@@ -193,9 +350,11 @@ int S choose(P pipe, int isNew, P dev, u stage, P original)
     P use = original;
     int i, k;
     if (nFiles < 0) readList();
+    if (dev != device) { for (i = 0; i < MAXPIC; i++) { tex[i] = 0; motion[i].tex = 0; } forget(); device = dev; }
+    stepIn(dev); vertices = 0; /* until this pipe sets its own */
+    if (realDraw) nextPipe(dev);
+    now = 0; painted = original;
     if (!original || nFiles == 0) return set(dev, stage, original); /* solid pipes */
-    if (dev != device) { for (i = 0; i < MAXPIC; i++) { tex[i] = 0; motion[i].tex = 0; } nPieces = 0; device = dev; stepIn(dev); }
-    now = 0;
     for (k = 0; k < MAXPIPE; k++) if (owner[k].pipe == pipe) break;
     if (k == MAXPIPE) { k = nextOwner++ % MAXPIPE; owner[k].pipe = pipe; isNew = 1; }
     if (isNew) {
@@ -208,6 +367,7 @@ int S choose(P pipe, int isNew, P dev, u stage, P original)
     }
     if (owner[k].pic >= 0 && owner[k].moves && motion[owner[k].pic].tex) { now = &motion[owner[k].pic]; use = now->tex; }
     else if (owner[k].pic >= 0 && picture(owner[k].pic, state)) use = tex[owner[k].pic];
+    painted = use;
     return set(dev, stage, use);
 }
 /* Both places have the pipe in esi. Slip it and "is it new" in front of the three values already there. */
@@ -344,6 +504,10 @@ static int __attribute__((fastcall)) boxDraw(unsigned char *app)
     float *state = (float *)(app + 0x27ec); const int *screen = (const int *)(app + 0x235c);
     P dev = *(P *)(app + 0x2358); int i, k, n;
     if (!dev) return 0;
+    if (framesPerSecond) { /* the frames are even, so make the steps exactly even too */
+        float *passed = (float *)(app + 0x26e0), frames = *passed * framesPerSecond; int whole = (int)(frames + 0.5f);
+        if (whole > 0 && whole < 5 && frames - whole < 0.35f && whole - frames < 0.35f) *passed = (float)whole / framesPerSecond;
+    }
     for (i = 0; i < nBoxes; i++) {
         const unsigned char *shape;
         copy((P)CONFIG, box[i].config, CONFIG_WORDS); copy((P)POINTS, box[i].points, POINTS_WORDS);
@@ -403,6 +567,18 @@ static void moreBoxes(void)
     VirtualProtect((P)STEPS, 12, old, &old);
 }
 
+/* Both programs sleep 10 ms between frames */
+static void S betweenFrames(u ms) { if (ms == 10) nextFrame(); else Sleep(ms); }
+static void evenFrames(void)
+{
+    static const struct { unsigned char *call; P *function; } at[2] = { { (unsigned char *)0x104ad5c, (P *)0x1001140 }, { (unsigned char *)0x100dd67, (P *)0x100113c } }; /* FlowerBox, Pipes */
+    int i = STEPS[0] == (Step)0x1004e91 || STEPS[0] == boxReady ? 0 : 1; u old; const unsigned char *c = at[i].call;
+    if (c[0] != 0x6a || c[1] != 10 || c[2] != 0xff || c[3] != 0x15 || *(P *)(c + 4) != (P)at[i].function) return; /* not the program we know */
+    if (!VirtualProtect(at[i].function, 4, 0x40, &old)) return;
+    *at[i].function = betweenFrames;
+    VirtualProtect(at[i].function, 4, old, &old);
+}
+
 static int expected(const unsigned char *p) { return p[0] == 0xff && p[1] == 0x92 && *(const u *)(p + 2) == 0xf4; }
 static void redirect(unsigned char *p, void (*to)(void))
 {
@@ -415,6 +591,7 @@ int S DllMain(P h, u reason, P x)
     useOwnSettings();
     moreBoxes();
     moreRoom();
+    evenFrames();
     if (!VirtualProtect((P)0x100b000, 0x1000, 0x40, &old)) return 1;
     if (expected(CALL_START) && expected(CALL_GROW)) { /* else not the program we know: leave it alone */
         redirect(CALL_START, fromStart); redirect(CALL_GROW, fromGrow);

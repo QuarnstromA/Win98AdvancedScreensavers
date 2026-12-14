@@ -7,18 +7,18 @@ src="$(cd "$(dirname "$0")" && pwd)"
 out="${1:-$src}"
 work="$out/build.tmp2"; rm -rf "$work"; mkdir "$work"
 trap 'rm -rf "$work"' EXIT
-cp "$src/MazePics.c" "$work/m.c"; cp "$src/OwnSettings.h" "$work/"
+cp "$src/MazePics.c" "$work/m.c"; cp "$src/OwnSettings.h" "$src/Smooth.h" "$work/"
 cd "$work"
 # Checksums of Maze's own rat, OpenGL sign and special wall pictures
 sums="-DSUM_RAT=0xC35CFE8Cu -DSUM_TEXT=0x419FAE9Eu -DSUM_PIC=0x6766A70Bu"
-hook="glFlush glTexImage2D glBindTexture glBegin glEnd glVertex3f glTexCoord2f glTexCoord2d"
+hook="glRotated glFlush glTexImage2D glBindTexture glBegin glEnd glVertex3f glTexCoord2f glTexCoord2d"
 all="glVertex3f glTexEnvi glTexCoord2f glEnd glTexCoord2d glBegin glEnable glRotatef glTranslatef glHint glColor3fv glColor3f glVertex2f glMatrixMode glLoadIdentity glPushMatrix glTranslated glScaled glRotated glPopMatrix glNormal3f glCallList glGetTexEnviv glFinish glScissor glViewport glLightModelfv glLightModeli glCullFace glFrontFace glGetString wglGetProcAddress glDeleteTextures glGetIntegerv glGenTextures glBindTexture glTexImage2D glShadeModel glPolygonMode glClearDepth glPixelStorei glTexParameteri glLightfv glBlendFunc glClear glFlush wglDeleteContext wglCreateContext wglMakeCurrent glGenLists glNormal3dv glVertex3dv glNewList glEndList glDisable glColor4fv"
 gcc -m32 -O2 -Wall -Wno-unused -ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -fno-ident $sums $EXTRA -c m.c -o m.o
 lib() { # make a small import library for the functions we use from one Windows DLL
     { echo "LIBRARY $1"; echo EXPORTS; l=$1; shift; for s in "$@"; do nm m.o | awk '$1=="U"{print $2}' | sed 's/^_//' | grep -E "^$s(@|\$)" || true; done; } > i.def
     dlltool -m i386 --as-flags=--32 -k -d i.def -l "lib$l.a"
 }
-lib kernel32.dll CreateFileA DeleteFileA ReadFile CloseHandle GetFileSize GetEnvironmentVariableA GetEnvironmentVariableW MultiByteToWideChar WideCharToMultiByte GetModuleHandleA LoadLibraryA GetProcAddress GetTickCount Sleep OpenEventA SetEvent WaitForSingleObject WriteFile VirtualAlloc VirtualFree VirtualProtect
+lib kernel32.dll CreateFileA DeleteFileA ReadFile CloseHandle GetFileSize GetEnvironmentVariableA GetEnvironmentVariableW MultiByteToWideChar WideCharToMultiByte GetModuleHandleA LoadLibraryA GetProcAddress GetTickCount GetCommandLineA Sleep OpenEventA SetEvent WaitForSingleObject WriteFile VirtualAlloc VirtualFree VirtualProtect
 lib user32.dll wsprintfA
 { echo "LIBRARY MAZEPICS.dll"; echo EXPORTS
   for f in $all; do
