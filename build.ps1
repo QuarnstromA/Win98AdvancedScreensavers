@@ -1,4 +1,4 @@
-# Builds everything. Run from any folder; nothing is installed.
+# Builds everything. Run from any folder; nothing is installed. "Build installer.cmd" runs this with a double-click.
 #   .\build.ps1            the programs, into build\, and the setup program, into installer\
 #   .\build.ps1 -Quick     only the screensaver, into build\
 # Needs: .NET Framework 4 (part of Windows), and for the two small C helpers Git for Windows and 32-bit capable Cygwin gcc in C:\cygwin64.
@@ -6,6 +6,14 @@ param([switch]$Quick)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot; $src = "$root\src"; $out = "$root\build"
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$bash = "$env:ProgramFiles\Git\bin\bash.exe"
+
+# Say what's missing before starting
+$needs = @{ $csc = '.NET Framework 4 (part of Windows)' }
+if (!$Quick) { $needs[$bash] = 'Git for Windows, https://git-scm.com'; foreach ($f in 'gcc','ld','dlltool','nm') { $needs["C:\cygwin64\bin\$f.exe"] = 'Cygwin with the gcc-core and binutils packages, https://cygwin.com' } }
+$missing = @($needs.Keys | Where-Object { !(Test-Path $_) } | Sort-Object)
+if ($missing) { $missing | ForEach-Object { "missing: $_  (from $($needs[$_]))" }; exit 1 }
+
 $null = New-Item -ItemType Directory -Force $out, "$root\installer"
 $forms = '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll'
 
@@ -14,7 +22,6 @@ if ($LASTEXITCODE) { throw 'compile failed' }
 if ($Quick) { return }
 
 # The helpers, and the copies of the old programs that load them
-$bash = "$env:ProgramFiles\Git\bin\bash.exe"
 foreach ($s in 'mazepics','pipepics') {
     & $bash ("$src/build-$s.sh" -replace '\\','/') ($out -replace '\\','/'); if ($LASTEXITCODE) { throw "build-$s.sh failed" }
 }

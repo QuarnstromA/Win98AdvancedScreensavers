@@ -26,9 +26,13 @@ These pictures go into the installer. An installed copy uses the ones in
 
 ## Building
 
+Double-click `Build installer.cmd`, or run:
+
 ```powershell
 .\build.ps1
 ```
+
+Either one builds everything and puts the setup program in `installer`. Nothing gets installed.
 
 Needs Git for Windows and Cygwin with 32-bit gcc in `C:\cygwin64`. `.\build.ps1 -Quick` rebuilds only the screensaver.
 
