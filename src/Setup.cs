@@ -20,11 +20,11 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Windows 98 Advanced Screensavers Setup")]
 [assembly: AssemblyProduct("Windows 98 Advanced Screensavers")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
 
 static class Setup
 {
-    const string Product = "Windows 98 Advanced Screensavers", FolderName = "windows98AdvancedScreensavers", Version = "1.2";
+    const string Product = "Windows 98 Advanced Screensavers", FolderName = "windows98AdvancedScreensavers", Version = "1.2.1";
 #if UNINSTALL
     const bool Removing = true;
 #else
@@ -196,7 +196,7 @@ static class Setup
         {
             Text = Product + (Removing ? " Uninstall" : " Setup");
             SuspendLayout();
-            AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleMode = AutoScaleMode.None; // see FitDisplay
             Font = new Font("Microsoft Sans Serif", 8.25f); BackColor = Color.FromArgb(192, 192, 192);
             ClientSize = new Size(500, 330); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
@@ -216,7 +216,23 @@ static class Setup
             text.Text = Removing
                 ? "This removes Pipes, Maze, FlowerBox and Random, and the pictures that came with them.\n\nPictures you added or changed yourself are left where they are:\n" + root
                 : "This installs four screensavers that run on every monitor:\n\n    Pipes, Maze, FlowerBox and Random\n\nTheir pictures go in this folder. Add your own to it at any time:\n\n" + root + "\n\nWindows will ask for permission when you click Install.";
-            ResumeLayout(false); PerformAutoScale(); line.Width = cancel.Right - line.Left;
+            bar.BringToFront(); ResumeLayout(false); FitDisplay();
+        }
+
+        // Everything is laid out for a 100% display. Windows Forms' own scaling did some widths twice, so labels
+        // covered the boxes next to them; this does each control exactly once. Fonts follow the display by themselves.
+        static void FitDisplay(Control c, float k)
+        {
+            foreach (Control x in c.Controls)
+            {
+                if (!(x is TabPage)) x.Bounds = Rectangle.FromLTRB((int)Math.Round(x.Left * k), (int)Math.Round(x.Top * k), (int)Math.Round(x.Right * k), (int)Math.Round(x.Bottom * k));
+                if (!(x is UpDownBase)) FitDisplay(x, k);
+            }
+        }
+        void FitDisplay()
+        {
+            float k; using (var g = CreateGraphics()) k = g.DpiX / 96;
+            SuspendLayout(); FitDisplay(this, k); ClientSize = new Size((int)Math.Round(ClientSize.Width * k), (int)Math.Round(ClientSize.Height * k)); ResumeLayout(false);
         }
 
         void Go()
@@ -252,8 +268,8 @@ static class Setup
         // Test: saves what the first and last page look like.
         public void Picture(string folder)
         {
-            StartPosition = FormStartPosition.Manual; Location = new Point(-9000, -9000); Show();
-            for (int i = 1; i < 3; i++) { Application.DoEvents(); using (var b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(folder, (Removing ? "uninstall" : "setup") + i + ".png")); } Finished(true); }
+            StartPosition = FormStartPosition.Manual; Location = new Point(100, 100); TopMost = true; Show();
+            for (int i = 1; i < 3; i++) { Application.DoEvents(); System.Threading.Thread.Sleep(400); Application.DoEvents(); using (var b = new Bitmap(Width, Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(Location, Point.Empty, Size); b.Save(Path.Combine(folder, (Removing ? "uninstall" : "setup") + i + ".png")); } Finished(true); }
         }
     }
 }

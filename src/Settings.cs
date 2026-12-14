@@ -124,7 +124,7 @@ static partial class Program
         OptionsWindow()
         {
             SuspendLayout();
-            AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleMode = AutoScaleMode.None; // see FitDisplay
             Text = "Screensaver Settings"; Font = new Font("Microsoft Sans Serif", 8.25f);
             BackColor = Color.FromArgb(192, 192, 192); ForeColor = Color.Black;
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; ShowInTaskbar = false; ShowIcon = false;
@@ -141,9 +141,24 @@ static partial class Program
             });
             AcceptButton = AddButton("OK", 286, delegate { if (TakeAll()) { Options.Save(Options.Key); Close(); } });
             CancelButton = AddButton("Cancel", 370, delegate { Close(); });
-            ResumeLayout(false); PerformAutoScale();
-            tabs.Size = new Size(ClientSize.Width - tabs.Left * 2, ((Control)CancelButton).Top - tabs.Top * 2); // automatic scaling makes it too big
+            ResumeLayout(false); FitDisplay();
             foreach (var s in show) s();
+        }
+
+        // Everything is laid out for a 100% display. Windows Forms' own scaling did some widths twice, so labels
+        // covered the boxes next to them; this does each control exactly once. Fonts follow the display by themselves.
+        static void FitDisplay(Control c, float k)
+        {
+            foreach (Control x in c.Controls)
+            {
+                if (!(x is TabPage)) x.Bounds = Rectangle.FromLTRB((int)Math.Round(x.Left * k), (int)Math.Round(x.Top * k), (int)Math.Round(x.Right * k), (int)Math.Round(x.Bottom * k));
+                if (!(x is UpDownBase)) FitDisplay(x, k);
+            }
+        }
+        void FitDisplay()
+        {
+            float k; using (var g = CreateGraphics()) k = g.DpiX / 96;
+            SuspendLayout(); FitDisplay(this, k); ClientSize = new Size((int)Math.Round(ClientSize.Width * k), (int)Math.Round(ClientSize.Height * k)); ResumeLayout(false);
         }
 
         Button AddButton(string text, int x, EventHandler click)
@@ -282,7 +297,9 @@ static partial class Program
         void Place(Control p, string label, string name, int y)
         {
             bool file = name == "TextFile"; var f = Options.Field(name); Say(p, label, 10, y, 300);
-            var t = new TextBox { Bounds = new Rectangle(10, y + 17, 270, 20) }; p.Controls.Add(t); tips.SetToolTip(t, label);
+            var t = new TextBox { Bounds = new Rectangle(10, y + 17, 270, 20) }; p.Controls.Add(t); t.TextChanged += delegate { tips.SetToolTip(t, t.Text); };
+            Action end = () => { t.SelectionStart = t.TextLength; t.ScrollToCaret(); }; // the last folder is the part that differs
+            t.HandleCreated += delegate { t.BeginInvoke(end); }; t.Leave += delegate { end(); };
             var b = new Button { Text = "Browse...", Bounds = new Rectangle(286, y + 16, 68, 22) }; var o = new Button { Text = "Open", Bounds = new Rectangle(358, y + 16, 62, 22) }; p.Controls.Add(b); p.Controls.Add(o);
             show.Add(() => t.Text = Options.Path(name));
             take.Add(() => { string v = Environment.ExpandEnvironmentVariables(t.Text.Trim().Trim('"')); f.SetValue(null, string.Equals(v.TrimEnd('\\'), Options.DefaultPath(name), StringComparison.OrdinalIgnoreCase) ? "" : v); });
@@ -326,14 +343,28 @@ static partial class Program
             try { Process.Start(si); } catch (Exception x) { MessageBox.Show(this, x.Message, Text); }
         }
 
+        // Controls that overlap, stick out, or are too small for their text
+        static string Covered(Control on)
+        {
+            string bad = "";
+            foreach (Control a in on.Controls)
+            {
+                string name = "\r\n  " + on.Text + " > " + a.GetType().Name + " '" + a.Text + "'";
+                if (!on.ClientRectangle.Contains(a.Bounds) && !(on is Panel && ((Panel)on).AutoScroll)) bad += name + " sticks out";
+                foreach (Control b in on.Controls) if (a != b && a.Bounds.IntersectsWith(b.Bounds)) bad += name + " overlaps '" + b.Text + "'";
+                if (a is Label || a is CheckBox || a is RadioButton || a is Button) { int extra = a is Label ? 0 : a.Font.Height + 4; if (TextRenderer.MeasureText(a.Text, a.Font).Width + (a is Button ? 4 : extra) > a.Width + 6) bad += name + " text too long"; }
+                if (!(a is UpDownBase)) bad += Covered(a);
+            }
+            return bad;
+        }
         void Pictures(string folder)
         {
-            StartPosition = FormStartPosition.Manual; Location = new Point(-9000, -9000); Show();
-            for (int i = 0; i < tabs.TabCount; i++) { tabs.SelectedIndex = i; Application.DoEvents(); using (var b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(0, 0, Width, Height)); b.Save(Path.Combine(folder, "tab" + i + ".png")); } }
+            StartPosition = FormStartPosition.Manual; Location = new Point(100, 100); TopMost = true; Show(); string cut = ""; // really on screen: DrawToBitmap hides controls covering each other
+            for (int i = 0; i < tabs.TabCount; i++) { tabs.SelectedIndex = i; Application.DoEvents(); System.Threading.Thread.Sleep(400); Application.DoEvents(); cut += Covered(tabs.TabPages[i]); using (var b = new Bitmap(Width, Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(Location, Point.Empty, Size); b.Save(Path.Combine(folder, "tab" + i + ".png")); } }
             // and check that reading the controls back changes nothing
             var before = new Dictionary<string, object>(); foreach (var f in typeof(Options).GetFields()) if (!f.IsLiteral) before[f.Name] = f.GetValue(null);
             foreach (var t in take) t(); string diff = ""; foreach (var b in before) if (!b.Value.Equals(Options.Field(b.Key).GetValue(null))) diff += b.Key + " ";
-            File.WriteAllText(Path.Combine(folder, "roundtrip.txt"), before.Count + " settings, changed by the window: " + (diff == "" ? "none" : diff));
+            File.WriteAllText(Path.Combine(folder, "roundtrip.txt"), before.Count + " settings, changed by the window: " + (diff == "" ? "none" : diff) + "\r\ncovered or cut off: " + (cut == "" ? "nothing" : cut));
         }
     }
 }
